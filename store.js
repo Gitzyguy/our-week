@@ -69,7 +69,7 @@ const Files = (() => {
   const STATUS = ['on', 'changed', 'cancelled', 'rained'];
   const FIELD = {
     tile: v => ID.test(v) ? v : 'note', title: str, who: ids, start: time, end: time, place: str, field: v => str(v, 60), notes: v => str(v, 2000), bring: v => str(v, 500),
-    drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, date: v => T.isDate(v) ? v : undefined };
+    drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, along: v => v === true, date: v => T.isDate(v) ? v : undefined };
   const fields = (r, all) => { const o = {}; for (const [k, f] of Object.entries(FIELD)) if (k !== 'date' && (all || Object.hasOwn(r, k))) o[k] = f(r[k]); if (Object.hasOwn(r, 'date') && FIELD.date(r.date)) o.date = r.date; return o; };
   const good = { // each gives a clean record, or null if it makes no sense
     people: r => ({ id: r.id, name: str(r.name, 40) || 'No name', role: pick(r.role, ['child', 'adult'], 'child'), mark: str(r.mark, 3), wake: time(r.wake), out: time(r.out), extra: int(r.extra, 240) }),

@@ -26,17 +26,20 @@ const Plan = (() => {
     game: { p: 90, w: .6, best: () => 1140, from: () => 990, to: (c, k) => c.out[k], why: 'Friday evening together.', kind: 'Family preference, not research' },
     late: { p: 30, w: .5, best: (c, k) => c.back[k], from: (c, k) => c.back[k], to: (c, k) => c.out[k], why: 'Dinner was early, so there is a light snack after practice.', kind: 'Family preference, not research' },
     free: { why: 'Open time, on purpose. The child chooses. One small study linked more free time to better self-direction.', kind: 'Weak evidence', src: 'play' },
+    along: { why: 'This child goes along to the other one\'s activity. One-on-one time can still happen there with the parent who drives. Change it on the activity itself.', kind: 'Your choice' },
     school: { why: 'Set under More, Daily routine.', kind: 'Fixed' } };
   const own = { p: 90, w: .6, best: () => 1020, to: (c, k) => c.out[k], why: 'Your own addition. The app finds it a spot.', kind: 'Family preference' };
   const rule = n => RULES[n.id] || own, num = t => T.mins(t);
 
   function setting(date, fixed, closed) {
-    const wd = T.wd(date), s = State.meta.school, brk = wd > 0 && wd < 6 && (closed || !!s.last && date > s.last), off = brk || wd === 0 || wd === 6, kids = Q.kids(), c = { date, wd, brk, off, kids: kids.map(k => k.id), out: {}, busy: {}, active: {}, sport: {}, back: {}, has: {}, away: [], home: num(s.home), adults: Math.max(1, Q.adults().length), fixed: [] };
+    const wd = T.wd(date), s = State.meta.school, brk = wd > 0 && wd < 6 && (closed || !!s.last && date > s.last), off = brk || wd === 0 || wd === 6, kids = Q.kids(), c = { date, wd, brk, off, kids: kids.map(k => k.id), out: {}, busy: {}, active: {}, sport: {}, back: {}, has: {}, away: [], along: [], home: num(s.home), adults: Math.max(1, Q.adults().length), fixed: [] };
     c.open = {}; for (const k of kids) { c.out[k.id] = num(k.out || '20:30') + (wd === 5 ? k.extra || 0 : 0); c.open[k.id] = off ? num(k.wake || '07:00') + 60 : c.home; c.busy[k.id] = []; c.active[k.id] = 0; c.sport[k.id] = 0; c.back[k.id] = 0; c.has[k.id] = new Set(); }
     for (const o of fixed) {
       if (!o.start || Q.off(o)) continue; const t = Q.tile(o.tile), a = num(o.start), b = num(o.end), gone = a - (o.drive || 0) - (o.early || 0), back = b + (o.drive || 0), who = o.who.includes('family') ? c.kids : o.who.filter(k => c.busy[k]);
       if (who.length) c.fixed.push({ o, who, a: gone, b: back, start: a, end: b });
       for (const k of who) { c.busy[k].push([gone, back]); c.has[k].add(o.tile); if (t.active) { c.active[k] += b - a; c.sport[k] = Math.max(c.sport[k], back); } c.back[k] = Math.max(c.back[k], back); }
+      // The other child comes too: not at home for that stretch, but free for one-on-one time once there.
+      if (o.along && who.length) for (const k of c.kids) if (!who.includes(k)) { c.busy[k].push([gone, back]); c.back[k] = Math.max(c.back[k], back); c.along.push({ k, o, a, b, gone, back }); }
       if (o.drive || o.driver || ['sport', 'game'].includes(t.kind)) c.away.push([gone, back]);
     }
     return c;
@@ -58,23 +61,24 @@ const Plan = (() => {
   const hit = (a, b, x, y) => a < y && x < b;
   function solve(c, list) {
     const free = {}; for (const k of c.kids) { free[k] = new Uint8Array(288).fill(1); for (let i = 0; i < 288; i++) if (i * STEP < c.open[k] || (i + 1) * STEP > c.out[k] || c.busy[k].some(([a, b]) => hit(i * STEP, (i + 1) * STEP, a, b))) free[k][i] = 0; }
+    const there = (t, a, b) => t.solo && c.along.some(x => x.k === t.who[0] && a >= x.a && b <= x.b);
     const adults = (a, b) => c.adults - c.away.filter(([x, y]) => hit(a, b, x, y)).length;
     const alone = (t, s, len) => { // cost of a spot, before looking at the other items
       const e = s + len; let v = 0;
-      for (const k of t.who) { for (let i = s / STEP; i < e / STEP; i++) if (!free[k][i]) return NO; if (t.pin === null && (t.r.from && s < t.r.from(c, k) || t.r.to && e > t.r.to(c, k))) return NO;
+      for (const k of t.who) { for (let i = s / STEP; i < e / STEP; i++) if (!free[k][i] && !(there(t, s, e) && e <= c.out[k])) return NO; if (t.pin === null && (t.r.from && s < t.r.from(c, k) || t.r.to && e > t.r.to(c, k))) return NO;
         const best = t.n.at ? num(t.n.at) : t.r.best(c, k), want = t.n.id === 'read' && !t.n.at ? c.out[k] - len : best; v += t.r.w * Math.abs(s - want) / 10 / t.who.length;
         if (t.n.id === 'bath' && c.sport[k] && s < c.sport[k]) v += 40;
         if (t.n.id === 'homework' && c.sport[k] && s >= c.sport[k]) v += 12;
         if (t.n.id === 'move' && !c.off && e > 1050) v += (e - 1050) / 4; // getting dark
         for (const f of c.fixed) if (t.n.id === 'dinner' && f.who.includes(k) && f.start > s && f.start - e < 45 && Q.tile(f.o.tile).active) v += 5; }
-      if (t.solo) { if (adults(s, e) < 1) return NO; if (!c.off && s < 1020) v += 3; if (c.fixed.some(f => !f.who.includes(t.who[0]) && s >= f.a && e <= f.b)) v -= 4; }
+      if (t.solo) { if (!there(t, s, e) && adults(s, e) < 1) return NO; if (!c.off && s < 1020) v += 3; if (c.fixed.some(f => !f.who.includes(t.who[0]) && s >= f.a && e <= f.b)) v -= 4; }
       if (t.n.id === 'dinner') { const n = adults(s, e); if (n < 1) return NO; v += (c.adults - n) * 6; }
       return v + (t.min - len) * .5;
     };
     const pair = (t, u) => { // cost of two placed items together
       const te = t.s + t.len, ue = u.s + u.len, over = hit(t.s, te, u.s, ue), mine = t.who.some(k => u.who.includes(k));
       if (over && mine) return NO;
-      if (!mine) { if (t.solo && u.solo && over) return adults(Math.max(t.s, u.s), Math.min(te, ue)) < 2 ? NO : 1; return t.n.id === u.n.id && !t.solo && t.s === u.s && t.len === u.len ? -1.5 : 0; }
+      if (!mine) { if (t.solo && u.solo && over && !there(t, t.s, te) && !there(u, u.s, ue)) return adults(Math.max(t.s, u.s), Math.min(te, ue)) < 2 ? NO : 1; return t.n.id === u.n.id && !t.solo && t.s === u.s && t.len === u.len ? -1.5 : 0; }
       const order = (a, b, cost) => (t.n.id === a && u.n.id === b && t.s > u.s) || (u.n.id === a && t.n.id === b && u.s > t.s) ? cost : 0;
       return order('move', 'bath', 25) + order('move', 'screen', 15) + order('bath', 'read', 3) + order('snack', 'homework', 6) + order('snack', 'move', 6) + order('dinner', 'late', 200);
     };
@@ -93,7 +97,7 @@ const Plan = (() => {
   }
   const memo = new Map();
   function day(date, fixed, closed) {
-    const m = State.meta, key = JSON.stringify([date, closed, fixed.map(o => [o.key, o.tile, o.who, o.start, o.end, o.drive, o.early, o.driver, o.status]), m.needs, m.school, m.pins, State.people, State.tiles.map(t => [t.id, t.active, t.kind])]);
+    const m = State.meta, key = JSON.stringify([date, closed, fixed.map(o => [o.key, o.tile, o.who, o.start, o.end, o.drive, o.early, o.driver, o.status, o.along]), m.needs, m.school, m.pins, State.people, State.tiles.map(t => [t.id, t.active, t.kind])]);
     if (memo.has(key)) return memo.get(key);
     const c = setting(date, fixed, closed), notes = [], name = k => (Q.person(k) || {}).name; let list = wanted(c, notes); solve(c, list);
     for (const t of list.filter(x => x.pin !== null && x.s === null)) { notes.push(`${t.n.title} could not stay at ${T.say(T.clock(t.pin))}, so it moved.`); t.pin = null; t.lost = true; }
@@ -104,6 +108,7 @@ const Plan = (() => {
     if (late.length) { list.push(...late); solve(c, list); }
     const items = [], make = (id, tile, title, who, s, e, more) => items.push({ auto: true, need: id, tile, title, who, date, start: T.clock(s), end: T.clock(e), zone: ZONE, place: '', field: '', notes: '', bring: '', drive: 0, early: 0, driver: '', status: 'on', key: `auto@${date}@${id}@${who.join('+')}@${s}`, orig: date, ...more });
     if (!c.off && c.kids.length) make('school', 'school', 'School', c.kids, num(m.school.start), num(m.school.end));
+    for (const x of c.along) make('along', x.o.tile, `Goes along: ${Q.title(x.o)}`, [x.k], x.gone, x.back);
     const all = c.kids.length > 1 ? ['family'] : c.kids, group = new Map();
     for (const t of list) if (t.s !== null) { const g = [t.n.id, t.s, t.len, t.solo && t.who].join(); group.has(g) ? group.get(g).push(t) : group.set(g, [t]); }
     for (const g of group.values()) { const t = g[0], who = g.flatMap(x => x.who); make(t.n.id, t.n.tile, t.n.title, t.key === 'family' && who.length === c.kids.length ? all : c.kids.filter(k => who.includes(k)), t.s, t.s + t.len, { keys: [...new Set(g.map(x => x.key))], full: t.min, pinned: g.some(x => x.pin !== null), moved: c.fixed.filter(f => f.who.some(k => who.includes(k)) || t.solo).map(f => Q.title(f.o)) }); }
