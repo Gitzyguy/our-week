@@ -15,19 +15,19 @@ const STARTER = (() => {
     ['one-on-one', 'family', 'One-on-one time', '💛', 15, ''], ['game-night', 'family', 'Game night', '🎲', 60, 'B'], ['outing', 'family', 'Outing', '🚗', 120, 'B'], ['call-family', 'family', 'Call family', '📞', 20, ''],
     ['outside', 'free', 'Outside play', '🌳', 60, 'M'], ['free-play', 'free', 'Free play', '🧩', 60, ''], ['screen', 'free', 'Screen window', '📺', 90, 'S'],
     ['appointment', 'other', 'Appointment', '🩺', 60, 'B'], ['party', 'other', 'Birthday party', '🎂', 120, 'B'], ['school-event', 'other', 'School event', '🎭', 60, 'B'], ['no-school', 'other', 'No school', '🏠', 0, 'BDX'], ['note', 'other', 'Note', '📌', 0, 'BD']];
-  // A small sample. A setup file can bring the family's own.
-  const both = ['a', 'b'], wk = [1, 2, 3, 4, 5];
-  const templates = [
-    { id: 'school-week', name: 'School week', items: [
-      { tile: 'school', who: both, days: wk, start: '08:00', end: '15:00', school: true }, { tile: 'homework', who: both, days: wk, start: '16:00', end: '16:30', school: true },
-      { tile: 'meals', title: 'Dinner', who: ['family'], days: wk, start: '18:00', end: '18:30' }, { tile: 'reading', who: both, days: wk, start: '19:40', end: '20:00' }] },
-    { id: 'weekend', name: 'Weekend', items: [
-      { tile: 'chores', who: both, days: [6], start: '09:00', end: '09:20' }, { tile: 'outside', who: ['family'], days: [0, 6], start: '10:00', end: '11:00' }, { tile: 'screen', who: both, days: [0, 6], start: '14:30', end: '16:00' }] },
-    { id: 'break-day', name: 'Break day', oneDay: true, items: [
-      { tile: 'reading', who: both, days: [0, 1, 2, 3, 4, 5, 6], start: '09:00', end: '09:20' }, { tile: 'outside', who: both, days: [0, 1, 2, 3, 4, 5, 6], start: '10:00', end: '11:00' }, { tile: 'free-play', who: both, days: [0, 1, 2, 3, 4, 5, 6], start: '13:00', end: '14:30' }, { tile: 'screen', who: both, days: [0, 1, 2, 3, 4, 5, 6], start: '14:30', end: '16:00' }] }];
+  // The daily routine. The planner in plan.js picks the times. days: 0 is Sunday. brk: also on weekdays with no school.
+  // id, tile, name, minutes, shortest useful minutes, days, on breaks, who: each child, together, or solo (one child with one adult)
+  const wk = [1, 2, 3, 4, 5], every = [0, 1, 2, 3, 4, 5, 6];
+  const needs = [
+    ['snack', 'meals', 'Snack, rest', 20, 10, wk, false, 'each'], ['homework', 'homework', 'Homework', 30, 20, [1, 2, 3, 4], false, 'each'], ['move', 'outside', 'Outside play', 60, 30, every, true, 'each'],
+    ['app', 'shona-app', 'Shona app', 10, 10, [1, 2, 3, 4, 6], true, 'each'], ['speak', 'shona-speaking', 'Shona, no screen', 20, 10, [0, 5], false, 'together'],
+    ['chores', 'chores', 'Chores', 20, 10, [6], true, 'each'], ['lunch', 'meals', 'Lunch', 30, 20, [0, 6], true, 'together'], ['screen', 'screen', 'Screen window', 90, 30, [0, 6], true, 'each'],
+    ['dinner', 'meals', 'Dinner', 30, 20, every, true, 'together'], ['one', 'one-on-one', 'One-on-one time', 15, 10, every, true, 'solo'], ['game', 'game-night', 'Family game night', 60, 30, [5], false, 'together'],
+    ['pack', 'pack', 'Pack bags, lay out clothes', 10, 10, [0], false, 'each'], ['bath', 'bath', 'Bath', 20, 10, every, true, 'each'], ['read', 'reading', 'Reading', 20, 10, every, true, 'each']]
+    .map(([id, tile, title, min, short, days, brk, per]) => ({ id, tile, title, min, short, days, brk, per, on: true, at: null }));
   return {
     people, categories: groups.map(([id, name, color], order) => ({ id, name, color, order, hidden: false })),
     tiles: list.map(([id, cat, name, icon, len, m], order) => ({ id, cat, name, icon, color: null, order, hidden: false, big: m.includes('B'), active: m.includes('M'), kind: m.includes('G') ? 'game' : cat === 'sports' ? 'sport' : m.includes('S') ? 'screen' : m.includes('X') ? 'closed' : cat === 'free' ? 'free' : 'plain', allDay: m.includes('D'), last: len ? { len } : {} })),
-    templates,
+    needs, school: { start: '08:00', end: '15:00', home: '15:20', last: null },
   };
 })();

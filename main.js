@@ -1,15 +1,15 @@
 'use strict';
 // Raise BUILD here and V in sw.js together on every release.
-const BUILD = 'v1';
-const VIEWS = { today: todayView, week: weekView, more: Settings.moreView, tiles: Settings.tilesView };
+const BUILD = 'v2';
+const VIEWS = { today: todayView, week: weekView, more: Settings.moreView, tiles: Settings.tilesView, routine: Settings.routineView };
 let view = 'week', drawnOn = null;
 function redraw() {
   drawnOn = T.today(); $('view').className = 'v-' + view; $('view').replaceChildren(...VIEWS[view]().flat(3).filter(Boolean));
-  const tab = (v, icon, label) => h('button', { 'aria-current': view === v || (v === 'more' && view === 'tiles') ? 'page' : null, onclick: () => go(v) }, h('span', { 'aria-hidden': 'true' }, icon), label);
+  const tab = (v, icon, label) => h('button', { 'aria-current': view === v || (v === 'more' && ['tiles', 'routine'].includes(view)) ? 'page' : null, onclick: () => go(v) }, h('span', { 'aria-hidden': 'true' }, icon), label);
   $('nav').replaceChildren(tab('today', '☀️', 'Today'), tab('week', '📅', 'Week'), h('button.addbtn', { 'aria-label': 'Add an activity', onclick: () => Form.pickTile(view === 'today' ? T.today() : null) }, '+'), tab('more', '⚙️', 'More'));
 }
 function go(v) { view = v; redraw(); scrollTo(0, 0); }
-window.redraw = redraw;
+window.redraw = redraw; window.showWeek = () => go('week');
 (async () => {
   try { await Store.init(); } catch (e) { console.error(e); return $('view').replaceChildren(h('div.hello', null, h('h1', null, 'The app could not open its data'), h('p', null, e.message === 'newer' ? 'This device has data from a newer version of the app. Close the app fully and open it again to update.' : 'If this is a private browsing window, open it in a normal one. Otherwise close the app and open it again. Nothing was deleted.'))); }
   redraw();

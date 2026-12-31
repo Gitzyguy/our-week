@@ -1,0 +1,135 @@
+'use strict';
+// Places the daily routine around practices, games and appointments. Nothing it makes is stored: it is worked out again
+// whenever something changes, so a new or moved practice never leaves the rest out of order.
+// Every spot has a cost. The planner looks for the day with the lowest total. Times inside are minutes after midnight.
+const Plan = (() => {
+  const STEP = 5, NO = Infinity, SRC = {
+    sleep: ['American Academy of Sleep Medicine', 'https://aasm.org/advocacy/position-statements/child-sleep-duration-health-advisory/'], move: ['CDC', 'https://www.cdc.gov/physical-activity-basics/guidelines/children.html'],
+    one: ['American Academy of Pediatrics', 'https://downloads.aap.org/AAP/PDF/Family_SpecialTime.pdf'], screen: ['American Academy of Pediatrics', 'https://www.healthychildren.org/English/family-life/Media/Pages/helping-kids-thrive-in-a-digital-world-AAP-policy-explained.aspx'],
+    bed: ['University College London study', 'https://www.ucl.ac.uk/news/2013/oct/go-bed-irregular-bedtimes-linked-behavioural-problems-children'], home: ['American Psychological Association', 'https://www.apa.org/monitor/2016/03/homework'], play: ['Study of 70 children', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4060299'] };
+  const screenEnd = (c, k) => Math.min(1140, c.out[k] - 60);
+  // p: how bad it is to leave out. w: how much it minds being 10 minutes from its best time. best, from, to: per child k.
+  const RULES = {
+    dinner: { p: 400, w: 1.2, best: () => 1080, from: () => 990, to: () => 1185, why: 'Everyone eats together when that is possible. Early on nights with a late practice.', kind: 'Family preference, not research' },
+    lunch: { p: 300, w: 1, best: () => 720, from: () => 660, to: () => 840, why: 'Around noon on days off.', kind: 'Family preference, not research' },
+    homework: { p: 320, w: .5, best: c => c.home + 40, to: (c, k) => c.out[k] - 45, why: 'Before practice and before the evening winds down. A common rule of thumb is 10 minutes per grade level, and the proven benefit at this age is small.', kind: 'Rule of thumb', src: 'home' },
+    move: { p: 300, w: .8, best: c => c.off ? 570 : c.home + 40, to: () => 1140, why: 'Children 6 to 17 need 60 active minutes a day. Practice counts toward it, and this fills in the rest, in daylight when possible.', kind: 'Strong guideline', src: 'move' },
+    one: { p: 300, w: .5, best: () => 1110, to: (c, k) => c.out[k], why: '10 to 15 minutes a day with one adult, no screens, and the child picks. Placed when an adult is free, often while the other child is at practice.', kind: 'Expert advice, the exact minutes are not proven', src: 'one' },
+    snack: { p: 150, w: 1.5, best: c => c.home + 10, to: c => c.home + 60, why: 'First thing after school.', kind: 'Family preference, not research' },
+    read: { p: 150, w: .8, best: (c, k) => c.out[k] - 20, to: (c, k) => c.out[k], why: 'The last thing before lights out, so every night ends the same way. On a late practice night it moves earlier so bedtime can hold.', kind: 'Same bedtime each night: moderate evidence', src: 'bed' },
+    bath: { p: 170, w: .7, best: (c, k) => c.out[k] - 45, to: (c, k) => c.out[k], why: 'After the last sport of the day and before reading. Shorter on late nights so lights out does not move.', kind: 'Lights out protects 9 to 12 hours of sleep: strong guideline', src: 'sleep' },
+    app: { p: 100, w: .3, best: c => c.off ? 780 : c.home + 75, to: screenEnd, why: 'A short learning screen. It ends at least an hour before lights out and is never at a meal.', kind: 'Expert advice', src: 'screen' },
+    screen: { p: 60, w: .6, best: () => 870, to: screenEnd, why: 'Fun screens have a set start and end, after active play and at least an hour before lights out.', kind: 'Expert advice for the bedtime gap. The rest is judgment', src: 'screen' },
+    speak: { p: 100, w: .6, best: c => c.off ? 690 : 1060, to: (c, k) => c.out[k] - 30, why: 'Talking together, with no app.', kind: 'Family preference' },
+    chores: { p: 80, w: .5, best: () => 510, to: () => 1080, why: 'Early on a day off, so the rest of the day is open.', kind: 'Family preference, not research' },
+    pack: { p: 80, w: .5, best: () => 1140, from: () => 960, to: (c, k) => c.out[k], why: 'The evening before a school day.', kind: 'Family preference, not research' },
+    game: { p: 90, w: .6, best: () => 1140, from: () => 990, to: (c, k) => c.out[k], why: 'Friday evening together.', kind: 'Family preference, not research' },
+    late: { p: 30, w: .5, best: (c, k) => c.back[k], from: (c, k) => c.back[k], to: (c, k) => c.out[k], why: 'Dinner was early, so there is a light snack after practice.', kind: 'Family preference, not research' },
+    free: { why: 'Open time, on purpose. The child chooses. One small study linked more free time to better self-direction.', kind: 'Weak evidence', src: 'play' },
+    school: { why: 'Set under More, Daily routine.', kind: 'Fixed' } };
+  const own = { p: 90, w: .6, best: () => 1020, to: (c, k) => c.out[k], why: 'Your own addition. The app finds it a spot.', kind: 'Family preference' };
+  const rule = n => RULES[n.id] || own, num = t => T.mins(t);
+
+  function setting(date, fixed, closed) {
+    const wd = T.wd(date), s = State.meta.school, brk = wd > 0 && wd < 6 && (closed || !!s.last && date > s.last), off = brk || wd === 0 || wd === 6, kids = Q.kids(), c = { date, wd, brk, off, kids: kids.map(k => k.id), out: {}, busy: {}, active: {}, sport: {}, back: {}, has: {}, away: [], home: num(s.home), adults: Math.max(1, Q.adults().length), fixed: [] };
+    c.open = {}; for (const k of kids) { c.out[k.id] = num(k.out || '20:30') + (wd === 5 ? k.extra || 0 : 0); c.open[k.id] = off ? num(k.wake || '07:00') + 60 : c.home; c.busy[k.id] = []; c.active[k.id] = 0; c.sport[k.id] = 0; c.back[k.id] = 0; c.has[k.id] = new Set(); }
+    for (const o of fixed) {
+      if (!o.start || Q.off(o)) continue; const t = Q.tile(o.tile), a = num(o.start), b = num(o.end), gone = a - (o.drive || 0) - (o.early || 0), back = b + (o.drive || 0), who = o.who.includes('family') ? c.kids : o.who.filter(k => c.busy[k]);
+      if (who.length) c.fixed.push({ o, who, a: gone, b: back, start: a, end: b });
+      for (const k of who) { c.busy[k].push([gone, back]); c.has[k].add(o.tile); if (t.active) { c.active[k] += b - a; c.sport[k] = Math.max(c.sport[k], back); } c.back[k] = Math.max(c.back[k], back); }
+      if (o.drive || o.driver || ['sport', 'game'].includes(t.kind)) c.away.push([gone, back]);
+    }
+    return c;
+  }
+  // The list of things to place. A stored activity with the same tile already takes care of that need.
+  function wanted(c, notes) {
+    const list = [], pins = State.meta.pins || [];
+    for (const n of State.meta.needs || []) {
+      if (!n.on || !(c.brk ? n.brk : n.days.includes(c.wd))) continue;
+      const left = c.kids.filter(k => n.id === 'move' || n.tile === 'meals' ? true : !c.has[k].has(n.tile)); if (!left.length) continue;
+      for (const who of n.per === 'together' ? [left] : left.map(k => [k])) {
+        let min = n.min, short = Math.min(n.short, n.min); if (n.id === 'move') { min -= c.active[who[0]]; if (min < 15) continue; short = Math.min(min, short); }
+        const key = n.per === 'together' ? 'family' : who[0], pin = pins.find(p => p.n === n.id && p.k === key && p.d === c.date) || pins.find(p => p.n === n.id && p.k === key && p.w === c.wd); if (pin && pin.s === null) continue;
+        list.push({ n, r: rule(n), who, key, min, short, solo: n.per === 'solo', pin: pin ? num(pin.s) : null, s: null, len: 0 });
+      }
+    }
+    return list;
+  }
+  const hit = (a, b, x, y) => a < y && x < b;
+  function solve(c, list) {
+    const free = {}; for (const k of c.kids) { free[k] = new Uint8Array(288).fill(1); for (let i = 0; i < 288; i++) if (i * STEP < c.open[k] || (i + 1) * STEP > c.out[k] || c.busy[k].some(([a, b]) => hit(i * STEP, (i + 1) * STEP, a, b))) free[k][i] = 0; }
+    const adults = (a, b) => c.adults - c.away.filter(([x, y]) => hit(a, b, x, y)).length;
+    const alone = (t, s, len) => { // cost of a spot, before looking at the other items
+      const e = s + len; let v = 0;
+      for (const k of t.who) { for (let i = s / STEP; i < e / STEP; i++) if (!free[k][i]) return NO; if (t.pin === null && (t.r.from && s < t.r.from(c, k) || t.r.to && e > t.r.to(c, k))) return NO;
+        const best = t.n.at ? num(t.n.at) : t.r.best(c, k), want = t.n.id === 'read' && !t.n.at ? c.out[k] - len : best; v += t.r.w * Math.abs(s - want) / 10 / t.who.length;
+        if (t.n.id === 'bath' && c.sport[k] && s < c.sport[k]) v += 40;
+        if (t.n.id === 'homework' && c.sport[k] && s >= c.sport[k]) v += 12;
+        if (t.n.id === 'move' && !c.off && e > 1050) v += (e - 1050) / 4; // getting dark
+        for (const f of c.fixed) if (t.n.id === 'dinner' && f.who.includes(k) && f.start > s && f.start - e < 45 && Q.tile(f.o.tile).active) v += 5; }
+      if (t.solo) { if (adults(s, e) < 1) return NO; if (!c.off && s < 1020) v += 3; if (c.fixed.some(f => !f.who.includes(t.who[0]) && s >= f.a && e <= f.b)) v -= 4; }
+      if (t.n.id === 'dinner') { const n = adults(s, e); if (n < 1) return NO; v += (c.adults - n) * 6; }
+      return v + (t.min - len) * .5;
+    };
+    const pair = (t, u) => { // cost of two placed items together
+      const te = t.s + t.len, ue = u.s + u.len, over = hit(t.s, te, u.s, ue), mine = t.who.some(k => u.who.includes(k));
+      if (over && mine) return NO;
+      if (!mine) { if (t.solo && u.solo && over) return adults(Math.max(t.s, u.s), Math.min(te, ue)) < 2 ? NO : 1; return t.n.id === u.n.id && !t.solo && t.s === u.s && t.len === u.len ? -1.5 : 0; }
+      const order = (a, b, cost) => (t.n.id === a && u.n.id === b && t.s > u.s) || (u.n.id === a && t.n.id === b && u.s > t.s) ? cost : 0;
+      return order('move', 'bath', 25) + order('move', 'screen', 15) + order('bath', 'read', 3) + order('snack', 'homework', 6) + order('snack', 'move', 6) + order('dinner', 'late', 200);
+    };
+    const against = t => { let v = 0; for (const u of list) if (u !== t && u.s !== null) { v += pair(t, u); if (v === NO) return NO; } return v; };
+    const base = list.map(t => { const o = []; for (const len of t.short < t.min ? [t.min, Math.max(t.short, Math.ceil((t.min + t.short) / 2 / STEP) * STEP), t.short] : [t.min]) { if (t.pin !== null) { const v = alone(t, t.pin, len); if (v < NO) o.push([v, t.pin, len]); } else for (let s = 360; s + len <= 1440; s += STEP) { const v = alone(t, s, len); if (v < NO) o.push([v, s, len]); } } o.sort((a, b) => a[0] - b[0]); return o; });
+    const at = new Map(list.map((t, i) => [t, base[i]]));
+    // Best spot for one item with the others held still. Spots are sorted, so it can stop early.
+    const put = t => { let best = t.r.p; t.s = null; let bs = null, bl = 0; for (const [v, s, len] of at.get(t)) { if (v - 4 >= best) break; t.s = s; t.len = len; const x = v + against(t); if (x < best) { best = x; bs = s; bl = len; } } t.s = bs; t.len = bl; };
+    const own1 = t => t.s === null ? t.r.p : at.get(t).find(([, s, len]) => s === t.s && len === t.len)[0];
+    const total = () => { let v = 0; for (let i = 0; i < list.length; i++) { v += own1(list[i]); if (list[i].s !== null) for (let j = 0; j < i; j++) if (list[j].s !== null) v += pair(list[i], list[j]); } return v; };
+    list.sort((a, b) => (b.pin !== null) - (a.pin !== null) || b.r.p - a.r.p); list.forEach(put);
+    // Then lift out one, two or three neighbours at a time and put them back in another order, as long as that helps.
+    let now = total(); const tryWith = set => { const was = set.map(t => [t.s, t.len]); set.forEach(t => t.s = null); set.forEach(put); const v = total(); if (v < now - .001) { now = v; return true; } set.forEach((t, i) => { [t.s, t.len] = was[i]; }); return false; };
+    for (let round = 0, more = true; more && round < 6; round++) { more = false; for (const t of list) { if (tryWith([t])) more = true; for (const u of list) if (u !== t && (u.who.some(k => t.who.includes(k)) || t.solo && u.solo) && tryWith([t, u])) more = true; }
+      for (const t of list.filter(x => x.s === null || x.len < x.min)) for (const u of list) for (const w of list) if (u !== t && w !== t && u !== w && u.who.some(k => t.who.includes(k)) && w.who.some(k => t.who.includes(k)) && tryWith([t, u, w])) more = true; }
+  }
+  const memo = new Map();
+  function day(date, fixed, closed) {
+    const m = State.meta, key = JSON.stringify([date, closed, fixed.map(o => [o.key, o.tile, o.who, o.start, o.end, o.drive, o.early, o.driver, o.status]), m.needs, m.school, m.pins, State.people, State.tiles.map(t => [t.id, t.active, t.kind])]);
+    if (memo.has(key)) return memo.get(key);
+    const c = setting(date, fixed, closed), notes = [], name = k => (Q.person(k) || {}).name; let list = wanted(c, notes); solve(c, list);
+    for (const t of list.filter(x => x.pin !== null && x.s === null)) { notes.push(`${t.n.title} could not stay at ${T.say(T.clock(t.pin))}, so it moved.`); t.pin = null; t.lost = true; }
+    if (list.some(t => t.lost)) solve(c, list);
+    // A shared meal that cannot be shared is given to each child instead.
+    const apart = list.filter(t => t.s === null && t.who.length > 1); if (apart.length) { list = list.flatMap(t => apart.includes(t) ? t.who.map(k => ({ ...t, who: [k] })) : [t]); solve(c, list); }
+    const dinner = k => list.find(t => t.n.id === 'dinner' && t.s !== null && t.who.includes(k)), late = c.kids.filter(k => c.sport[k] >= 1140 && dinner(k) && c.sport[k] - dinner(k).s - dinner(k).len >= 90).map(k => ({ n: { id: 'late', tile: 'meals', title: 'Light snack', min: 10 }, r: RULES.late, who: [k], key: k, min: 10, short: 10, solo: false, pin: null, s: null, len: 0 }));
+    if (late.length) { list.push(...late); solve(c, list); }
+    const items = [], make = (id, tile, title, who, s, e, more) => items.push({ auto: true, need: id, tile, title, who, date, start: T.clock(s), end: T.clock(e), zone: ZONE, place: '', field: '', notes: '', bring: '', drive: 0, early: 0, driver: '', status: 'on', key: `auto@${date}@${id}@${who.join('+')}@${s}`, orig: date, ...more });
+    if (!c.off && c.kids.length) make('school', 'school', 'School', c.kids, num(m.school.start), num(m.school.end));
+    const all = c.kids.length > 1 ? ['family'] : c.kids, group = new Map();
+    for (const t of list) if (t.s !== null) { const g = [t.n.id, t.s, t.len, t.solo && t.who].join(); group.has(g) ? group.get(g).push(t) : group.set(g, [t]); }
+    for (const g of group.values()) { const t = g[0], who = g.flatMap(x => x.who); make(t.n.id, t.n.tile, t.n.title, t.key === 'family' && who.length === c.kids.length ? all : c.kids.filter(k => who.includes(k)), t.s, t.s + t.len, { keys: [...new Set(g.map(x => x.key))], full: t.min, pinned: g.some(x => x.pin !== null), moved: c.fixed.filter(f => f.who.some(k => who.includes(k)) || t.solo).map(f => Q.title(f.o)) }); }
+    // What is left over is free time.
+    const gaps = new Map(); for (const k of c.kids) { const used = [...c.busy[k], ...list.filter(t => t.s !== null && t.who.includes(k)).map(t => [t.s, t.s + t.len])].sort((a, b) => a[0] - b[0]); let from = c.open[k]; for (const [a, b] of [...used, [c.out[k], c.out[k]]]) { if (a - from >= 20) { const g = from + '-' + a; gaps.set(g, [...(gaps.get(g) || []), k]); } from = Math.max(from, b); } }
+    for (const [g, who] of gaps) { const [a, b] = g.split('-').map(Number); make('free', 'free-play', 'Free time', who, a, b); }
+    for (const t of list) if (t.s === null && t.n.id !== 'late') notes.push(`No room for ${t.n.title.toLowerCase()}, ${t.who.map(name).join(' and ')}.`);
+    for (const k of c.kids) { if (c.back[k] > c.out[k]) notes.push(`${name(k)} is home at ${T.say(T.clock(Math.min(1439, c.back[k])))}, after lights out.`); const f = c.fixed.filter(x => x.who.includes(k)).sort((a, b) => a.start - b.start); f.forEach((x, i) => { const y = f[i + 1]; if (y && y.start < x.end) notes.push(`${name(k)} has two things at once: ${Q.title(x.o)} and ${Q.title(y.o)}.`); else if (y && y.a < x.b) notes.push(`${name(k)}: not enough drive time between ${Q.title(x.o)} and ${Q.title(y.o)}.`); }); }
+    const out = { items, notes: [...new Set(notes)] }; if (memo.size > 120) memo.clear(); memo.set(key, out); return out;
+  }
+  const notes = d => { if (!State.meta.auto) return []; const all = Rep.list(State.events, d, d), closed = all.some(o => Q.tile(o.tile).kind === 'closed' && !Q.off(o)); return day(d, all.filter(o => !(o.school && closed)), closed).notes; };
+
+  // Why it is there, and how to overrule it.
+  function explain(o) {
+    const need = (State.meta.needs || []).find(n => n.id === o.need), r = RULES[o.need] || own, src = SRC[r.src], dayName = T.sayDay(o.date), wd = T.wd(o.date), fixed = !o.keys || o.need === 'late';
+    const len = num(o.end) - num(o.start), why = [r.why]; if (o.full > len) why.push(`Shortened from ${o.full} to ${len} minutes to fit today.`); if (o.moved && o.moved.length && !o.pinned) why.push(`Placed around: ${[...new Set(o.moved)].join(', ')}.`); if (o.pinned) why.push('You chose this time.');
+    let start = o.start, each = false; const save = (s, label) => once(() => guard(async () => { if (s === undefined && !T.isTime(start)) return; const other = p => !(p.n === o.need && o.keys.includes(p.k) && (each ? p.w === wd || p.d && T.wd(p.d) === wd : p.d === o.date)), pins = (State.meta.pins || []).filter(other); if (s !== 'free') o.keys.forEach(k => pins.push({ n: o.need, k, ...(each ? { w: wd } : { d: o.date }), s: s === null ? null : start })); await Store.save(label, [{ s: 'meta', put: { k: 'pins', v: pins } }]); closeSheet(); redraw(); undoToast('Done. The rest moved to fit.'); }));
+    sheet(`${Q.tile(o.tile).icon} ${o.title}`, [h('p.big2', null, `${dayName}, ${sayTime(o)}`), h('p', null, Q.who(o)), h('section.whybox', null, h('h3', null, 'Why here'), why.map(w => h('p', null, w)), h('p.sub', null, r.kind + (src ? '. Source: ' : '.'), src && h('a', { href: src[1], target: '_blank', rel: 'noopener noreferrer' }, src[0]))),
+      !fixed && [h('h3', null, 'Want it somewhere else?'), field('Start time', input('time', o.start, v => start = v)), field('For', chips('For', [[false, 'Just ' + T.sayDate(o.date)], [true, `Every ${dayName}`]], false, v => { each = v; })), h('div.row', null, h('button.btn.main', { onclick: save(undefined, 'setting a time') }, 'Keep it at this time'), h('button.btn', { onclick: save(null, 'skipping ' + o.title) }, 'Skip it'), o.pinned && h('button.btn', { onclick: () => { each = !(State.meta.pins || []).some(p => p.n === o.need && o.keys.includes(p.k) && p.d === o.date); save('free', 'letting the app choose')(); } }, 'Let the app choose'))]]);
+  }
+  // For a device that had a schedule before the planner: keeps practices and appointments, drops the old routine.
+  const routineOf = e => e.from_template && (!Q.tile(e.tile).big || e.tile === 'game-night');
+  function turnOn() {
+    const drop = State.events.filter(routineOf), stay = State.events.filter(e => !routineOf(e) && e.rule).map(e => ({ e, keep: true }));
+    const go = once(() => guard(async () => { await Store.save('arranging the routine', [...drop, ...stay.filter(x => !x.keep).map(x => x.e)].map(e => ({ s: 'events', del: e.id })).concat([{ s: 'meta', put: { k: 'auto', v: true } }])); closeSheet(); redraw(); undoToast('Arranged. Tap anything to see why it is there.'); }));
+    sheet('Arrange the routine for me', [h('p', null, `Practices and appointments stay put. ${drop.length ? 'The old routine goes away, and meals' : 'Meals'}, homework, one-on-one time, play, baths and reading are placed around them every day.`), stay.length ? h('h3', null, 'These stay. Untick any that are wrong.') : null, stay.map(x => h('div.titem.wide', null, check(`${Q.tile(x.e.tile).icon} ${Q.title(x.e)}`, true, v => x.keep = v), h('span.sub', null, `${WEEKDAYS.filter(([n]) => x.e.rule.days.includes(n)).map(([, s]) => s).join(', ')}, ${sayTime(x.e)}. ${Q.who(x.e)}`)))], [h('button.btn.main', { onclick: go }, 'Arrange it')]);
+  }
+  return { day, notes, explain, turnOn, routineOf };
+})();

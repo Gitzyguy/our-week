@@ -3,9 +3,9 @@
 #print.measure{display:block;position:absolute;left:0;top:0;visibility:hidden;height:0;overflow:hidden}
 .sheetpage{width:10.25in;height:7.7in;overflow:hidden;color:#000;font:var(--sm,11pt)/1.2 Arial,Helvetica,sans-serif}
 .sheetpage .pt{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:.06in}.sheetpage h1{font-size:22pt}.pt span{font-size:15pt;font-weight:700}
-.pg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.05in}.pd{border:1.5pt solid #000;border-radius:5pt;overflow:hidden;min-height:3in;min-width:0}.pd h2{background:#1f3a56;color:#fff;font-size:15pt;padding:3pt 5pt}.pd h2 span{font-weight:400}
-.pi{font-size:var(--big,14pt);line-height:1.12;padding:4pt 4pt 5pt;background:var(--c);border-bottom:1pt solid #000}.pi b{display:block}.pn{font-weight:700}.ps,.pw,.pf{font-size:max(9pt,calc(var(--big,14pt) - 3pt))}.pf{font-weight:700;text-transform:uppercase}.pi.off .pn,.pi.off b{text-decoration:line-through}
+.pg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.05in}.pd{border:1.5pt solid #000;border-radius:5pt;overflow:hidden;min-height:1.4in;min-width:0}.pd h2{background:#1f3a56;color:#fff;font-size:15pt;padding:3pt 5pt}.pd h2 span{font-weight:400}
+.pi{font-size:var(--big,14pt);line-height:1.12;padding:4pt 4pt 5pt;background:var(--c);border-bottom:1pt solid #000}.pi:has(+.prd){border-bottom:0}.pi b{display:block}.pn{font-weight:700}.ps,.pw,.pf{font-size:max(9pt,calc(var(--big,14pt) - 3pt))}.pf{font-weight:700;text-transform:uppercase}.pi.off .pn,.pi.off b{text-decoration:line-through}
 .sheetpage .who{min-width:1.25em;height:1.25em;font-size:.9em;border:1.2pt solid #000;padding:0 .15em}.sheetpage .who.k1{background:#000;color:#fff}.sheetpage .who.k2,.sheetpage .who.fam{color:#000}
-.prs{border:1pt solid #555;border-radius:5pt;padding:4pt 7pt;margin-top:.07in}.prs h3{color:#000;font-size:1.05em;margin-bottom:2pt}.prl{columns:3;column-gap:.2in}.pr{break-inside:avoid;padding:1.2pt 0}.pfoot{margin-top:.06in;font-weight:700}
+.prd{padding:3pt 4pt;min-width:0}.pi+.prd{border-top:1.5pt solid #000}.pr{padding:1pt 0;line-height:1.12}.pr+.pr{border-top:.5pt solid #bbb}.pfoot{margin-top:.06in;font-weight:700}
 .tight .pi{overflow-wrap:anywhere}
 @media print{html,body{background:#fff}#app,#layer,#toast{display:none!important}#print{display:block!important}#print *{-webkit-print-color-adjust:exact;print-color-adjust:exact}.sheetpage{break-inside:avoid}.sheetpage+.sheetpage{break-before:page}}

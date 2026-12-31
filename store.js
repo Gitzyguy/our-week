@@ -1,8 +1,11 @@
 'use strict';
 // Everything stays in this device's own storage (IndexedDB). Nothing is sent anywhere.
-const DATA_V = 1;
+const DATA_V = 2;
 // MIGRATE[n] takes a whole data set from version n to n + 1. Used for this device and for older backup files.
-const MIGRATE = {};
+const MIGRATE = {
+  // 2: the daily routine is planned by the app. It stays off on devices that had a schedule, until someone turns it on.
+  1: d => { const { templates, ...meta } = d.meta || {}; return { ...d, meta: { ...meta, needs: STARTER.needs, school: STARTER.school, pins: [], auto: false } }; },
+};
 const KINDS = ['people', 'categories', 'tiles', 'events'];
 const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine']; // settings that belong to one device, never in a backup
 const State = { people: [], categories: [], tiles: [], events: [], meta: {} };
@@ -41,7 +44,7 @@ const Store = (() => {
   return {
     async init() {
       db = await open(); await load();
-      if (!State.meta.version) { await write(o => fill(o, { people: STARTER.people, categories: STARTER.categories, tiles: STARTER.tiles, events: [], meta: { templates: STARTER.templates } })); await load(); }
+      if (!State.meta.version) { await write(o => fill(o, { people: STARTER.people, categories: STARTER.categories, tiles: STARTER.tiles, events: [], meta: { needs: STARTER.needs, school: STARTER.school, pins: [], auto: true } })); await load(); }
       else if (State.meta.version > DATA_V) throw new Error('newer');
       else if (State.meta.version < DATA_V) { const old = pack(), v = State.meta.version, next = upgrade(Rep.copy(old), v); await write(o => { o('copies').put({ id: 'before-update', v, made: Date.now(), data: old }); fill(o, next); }); await load(); }
       if (chan) chan.onmessage = async () => { await load(); undo.length = 0; if (window.redraw && !document.querySelector('.sheet')) redraw(); };
@@ -81,18 +84,21 @@ const Files = (() => {
       e.rule = { days: days(q.days), from: q.from, until: q.until, skip: arr(q.skip).filter(T.isDate), changed: {} };
       for (const [d, c] of Object.entries(q.changed && typeof q.changed === 'object' ? q.changed : {})) if (T.isDate(d) && c && typeof c === 'object') e.rule.changed[d] = fields(c);
       return e; } };
-  const templates = v => arr(v).filter(t => t && ID.test(t.id)).map(t => ({ id: t.id, name: str(t.name, 40) || 'Template', oneDay: t.oneDay === true, ...(T.isDate(t.until) ? { until: t.until } : {}), items: arr(t.items).filter(i => i && days(i.days).length).map(i => { const { date, ...f } = fields(i); return { ...f, tile: FIELD.tile(i.tile), who: ids(i.who), days: days(i.days) }; }) }));
+  const needs = v => arr(v).filter(n => n && ID.test(n.id)).map(n => ({ id: n.id, tile: FIELD.tile(n.tile), title: str(n.title, 80) || 'Activity', min: int(n.min, 600) || 15, short: Math.min(int(n.short, 600) || int(n.min, 600) || 15, int(n.min, 600) || 15), days: days(n.days), brk: n.brk === true, per: pick(n.per, ['each', 'together', 'solo'], 'each'), on: n.on !== false, at: time(n.at) }));
+  const pins = v => arr(v).filter(p => p && ID.test(p.n) && ID.test(p.k) && (T.isDate(p.d) || Number.isInteger(p.w) && p.w >= 0 && p.w < 7)).map(p => ({ n: p.n, k: p.k, ...(T.isDate(p.d) ? { d: p.d } : { w: p.w }), s: time(p.s) }));
+  const school = q => { q = q && typeof q === 'object' ? q : {}; const s = STARTER.school; return { start: time(q.start) || s.start, end: time(q.end) || s.end, home: time(q.home) || s.home, last: T.isDate(q.last) ? q.last : null }; };
   return {
     read(text) {
       let f; try { f = JSON.parse(text); } catch { throw new Error('That is not an Our Week file.'); }
       if (!f || f.app !== 'our-week' || !['backup', 'setup'].includes(f.kind)) throw new Error('That is not an Our Week file.');
       if (!Number.isInteger(f.version) || f.version > DATA_V) throw new Error('That file is from a newer version of the app. Update this device first, then try again.');
-      if (f.kind === 'setup') return { kind: 'setup', people: arr(f.people).filter(p => p && ID.test(p.id)).map(p => ({ id: p.id, wake: time(p.wake), out: time(p.out), extra: int(p.extra, 240) })), templates: templates(f.templates), noSchool: arr(f.noSchool).filter(d => d && T.isDate(d.date)).map(d => ({ date: d.date, title: str(d.title, 80) })), footer: str(f.footer, 300) };
+      if (f.kind === 'setup' && f.version < 2) throw new Error('That is an older setup file. Please use the newest one.');
+      if (f.kind === 'setup') return { kind: 'setup', people: arr(f.people).filter(p => p && ID.test(p.id)).map(p => ({ id: p.id, wake: time(p.wake), out: time(p.out), extra: int(p.extra, 240) })), needs: needs(f.needs), school: school(f.school), events: arr(f.events).map(r => r && typeof r === 'object' ? good.events({ ...r, id: newId() }) : null).filter(Boolean), noSchool: arr(f.noSchool).filter(d => d && T.isDate(d.date)).map(d => ({ date: d.date, title: str(d.title, 80) })), footer: str(f.footer, 300) };
       const src = Store.upgrade(f.data, f.version), data = { meta: {} }; let bad = 0;
       if (!src || !KINDS.every(k => Array.isArray(src[k]))) throw new Error('That backup is damaged, so nothing was changed.');
       for (const k of KINDS) { const seen = new Set(); data[k] = []; for (const r of src[k]) { const c = r && typeof r === 'object' && ID.test(r.id) && !seen.has(r.id) ? good[k](r) : null; if (c) { seen.add(c.id); data[k].push(c); } else bad++; } }
       if (!data.people.length || !data.tiles.length || !data.categories.length) throw new Error('That backup is damaged, so nothing was changed.');
-      const m = src.meta || {}; data.meta = { templates: templates(m.templates), ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
+      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
       return { kind: 'backup', made: isNaN(Date.parse(f.made)) ? new Date().toISOString() : f.made, data, bad };
     },
   };
@@ -108,7 +114,9 @@ const Q = {
   // Everything on these days. School-day routine is left out on a day marked "No school".
   between(from, to, kid) {
     const all = Rep.list(State.events, from, to), closed = new Set(all.filter(o => Q.tile(o.tile).kind === 'closed' && !Q.off(o)).map(o => o.date));
-    return all.filter(o => !(o.school && closed.has(o.date)) && (!kid || o.who.includes(kid) || o.who.includes('family')));
+    const live = all.filter(o => !(o.school && closed.has(o.date)));
+    if (State.meta.auto) { for (let d = from; d <= to; d = T.add(d, 1)) live.push(...Plan.day(d, live.filter(o => o.date === d && !o.auto), closed.has(d)).items); live.sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || '') || (a.end || '').localeCompare(b.end || '') || a.key.localeCompare(b.key)); }
+    return live.filter(o => (!kid || o.who.includes(kid) || o.who.includes('family')));
   },
   leave(o) { const n = (o.drive || 0) + (o.early || 0); return o.start && n ? T.shift(o.date, o.start, -n, o.zone) : null; },
 };

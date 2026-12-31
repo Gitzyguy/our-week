@@ -50,7 +50,7 @@ const Form = (() => {
       const r = { ...tidy(f), tile: tile.id, zone: ZONE }, days = [...picked].sort();
       const made = repeat ? [{ ...r, id: newId(), rule: { days: days.map(T.wd).sort(), from: days[0], until, skip: [], changed: {} } }] : days.map(date => ({ ...r, id: newId(), date }));
       await Store.save('adding ' + Q.title(r), [...made.map(put => ({ s: 'events', put })), remember(tile, r), ...(repeat ? [{ s: 'meta', put: { k: 'until', v: until } }] : [])]);
-      closeSheet(); redraw(); undoToast('Added ' + Q.title(r));
+      closeSheet(); redraw(); undoToast('Added ' + Q.title(r) + (State.meta.auto ? '. The routine moved to fit.' : ''));
     }));
     sheet(`${tile.icon} ${tile.name}`, body(f, tile, top), [err, h('button.btn.main', { onclick: save }, 'Save')]);
   }
