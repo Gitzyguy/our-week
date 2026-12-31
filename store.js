@@ -1,0 +1,114 @@
+'use strict';
+// Everything stays in this device's own storage (IndexedDB). Nothing is sent anywhere.
+const DATA_V = 1;
+// MIGRATE[n] takes a whole data set from version n to n + 1. Used for this device and for older backup files.
+const MIGRATE = {};
+const KINDS = ['people', 'categories', 'tiles', 'events'];
+const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine']; // settings that belong to one device, never in a backup
+const State = { people: [], categories: [], tiles: [], events: [], meta: {} };
+const newId = () => { const a = crypto.getRandomValues(new Uint32Array(3)); return 'e' + [...a].map(n => n.toString(36)).join(''); };
+const Store = (() => {
+  let db; const undo = [], ALL = [...KINDS, 'meta', 'copies'];
+  const chan = 'BroadcastChannel' in window ? new BroadcastChannel('our-week') : null;
+  const open = () => new Promise((ok, no) => {
+    const r = indexedDB.open('our-week', 1);
+    r.onupgradeneeded = () => { const d = r.result; KINDS.forEach(k => d.createObjectStore(k, { keyPath: 'id' })); d.createObjectStore('meta', { keyPath: 'k' }); d.createObjectStore('copies', { keyPath: 'id' }); };
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => no(r.error);
+  });
+  // An iPad can drop the link to its storage in the background. Open it again and try once more.
+  const sure = async fn => { try { return await fn(); } catch (e) { if (!e || !(e.name === 'InvalidStateError' || /connection|closing/i.test(e.message || ''))) throw e; db = await open(); return fn(); } };
+  const read = (s, key) => sure(() => new Promise((ok, no) => { const o = db.transaction(s).objectStore(s), r = key === undefined ? o.getAll() : o.get(key); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }));
+  // All of it is saved, or none of it.
+  const write = fn => sure(() => new Promise((ok, no) => {
+    const t = db.transaction(ALL, 'readwrite'); t.oncomplete = () => ok(); t.onerror = t.onabort = () => no(t.error || new Error('That did not save. Please try again.'));
+    try { fn(n => t.objectStore(n)); } catch (e) { t.abort(); no(e); }
+  }));
+  const load = async () => { for (const k of KINDS) State[k] = await read(k); State.meta = Object.fromEntries((await read('meta')).map(m => [m.k, m.v])); };
+  const fill = (o, data) => { for (const k of KINDS) { o(k).clear(); data[k].forEach(r => o(k).put(r)); } const keep = Object.entries(State.meta).filter(([k]) => DEVICE_ONLY.includes(k)); o('meta').clear(); for (const [k, v] of [...keep, ...Object.entries(data.meta), ['version', DATA_V]]) o('meta').put({ k, v }); };
+  const pack = () => ({ ...Object.fromEntries(KINDS.map(k => [k, State[k]])), meta: Object.fromEntries(Object.entries(State.meta).filter(([k]) => !DEVICE_ONLY.includes(k))) });
+  const upgrade = (data, v) => { while (v < DATA_V) { if (!MIGRATE[v]) throw new Error('This data is from a version the app no longer knows.'); data = MIGRATE[v](data); v++; } return data; };
+  const tell = () => chan && chan.postMessage('changed');
+  const apply = async steps => {
+    await write(o => steps.forEach(c => c.put ? o(c.s).put(c.put) : o(c.s).delete(c.del)));
+    for (const c of steps) {
+      if (c.s === 'meta') { if (c.put) State.meta[c.put.k] = c.put.v; else delete State.meta[c.del]; continue; }
+      const id = c.put ? c.put.id : c.del, i = State[c.s].findIndex(r => r.id === id);
+      if (c.put) i < 0 ? State[c.s].push(c.put) : State[c.s][i] = c.put; else if (i >= 0) State[c.s].splice(i, 1);
+    }
+    tell();
+  };
+  const back = c => { const id = c.put ? c.put.id ?? c.put.k : c.del; if (c.s === 'meta') return id in State.meta ? { s: 'meta', put: { k: id, v: State.meta[id] } } : { s: 'meta', del: id }; const was = State[c.s].find(r => r.id === id); return was ? { s: c.s, put: was } : { s: c.s, del: id }; };
+  return {
+    async init() {
+      db = await open(); await load();
+      if (!State.meta.version) { await write(o => fill(o, { people: STARTER.people, categories: STARTER.categories, tiles: STARTER.tiles, events: [], meta: { templates: STARTER.templates } })); await load(); }
+      else if (State.meta.version > DATA_V) throw new Error('newer');
+      else if (State.meta.version < DATA_V) { const old = pack(), v = State.meta.version, next = upgrade(Rep.copy(old), v); await write(o => { o('copies').put({ id: 'before-update', v, made: Date.now(), data: old }); fill(o, next); }); await load(); }
+      if (chan) chan.onmessage = async () => { await load(); undo.length = 0; if (window.redraw && !document.querySelector('.sheet')) redraw(); };
+    },
+    // steps: [{ s: 'events', put: record } or { s: 'events', del: id }]. "label" is what the undo button takes back.
+    async save(label, steps) { const before = steps.map(back).reverse(); await apply(steps); if (label) { undo.push({ label, before }); if (undo.length > 20) undo.shift(); } },
+    canUndo: () => undo.length ? undo[undo.length - 1].label : null,
+    async undo() { const u = undo.pop(); if (!u) return null; try { await apply(u.before); } catch (e) { undo.push(u); throw e; } return u.label; },
+    set: (k, v) => apply([{ s: 'meta', put: { k, v } }]),
+    backup: () => ({ app: 'our-week', kind: 'backup', version: DATA_V, made: new Date().toISOString(), data: pack() }),
+    upgrade,
+    // Replaces everything, after keeping one copy of what was here.
+    async restore(file) { const old = pack(); await write(o => { o('copies').put({ id: 'before-restore', v: DATA_V, made: Date.now(), data: old }); fill(o, file.data); o('meta').put({ k: 'loaded', v: file.made }); }); undo.length = 0; await load(); tell(); },
+    async previous() { return read('copies', 'before-restore'); },
+    async goBack() { const c = await read('copies', 'before-restore'); if (!c) return; const now = pack(); await write(o => { o('copies').put({ id: 'before-restore', v: DATA_V, made: Date.now(), data: now }); fill(o, c.data); o('meta').delete('loaded'); }); undo.length = 0; await load(); tell(); },
+  };
+})();
+// Reads a backup or setup file. The file is not trusted: every field is checked and anything unknown is dropped.
+const Files = (() => {
+  const ID = /^[a-z0-9][\w-]{0,59}$/i, str = (v, n = 200) => typeof v === 'string' ? v.slice(0, n) : '', int = (v, max) => Number.isInteger(v) && v >= 0 && v <= max ? v : 0, time = t => T.isTime(t) ? t : null;
+  const arr = v => Array.isArray(v) ? v.slice(0, 5000) : [], pick = (v, list, or) => list.includes(v) ? v : or, ids = v => arr(v).filter(x => typeof x === 'string' && ID.test(x)), days = v => [...new Set(arr(v).filter(n => Number.isInteger(n) && n >= 0 && n < 7))];
+  const STATUS = ['on', 'changed', 'cancelled', 'rained'];
+  const FIELD = {
+    tile: v => ID.test(v) ? v : 'note', title: str, who: ids, start: time, end: time, place: str, field: v => str(v, 60), notes: v => str(v, 2000), bring: v => str(v, 500),
+    drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, date: v => T.isDate(v) ? v : undefined };
+  const fields = (r, all) => { const o = {}; for (const [k, f] of Object.entries(FIELD)) if (k !== 'date' && (all || Object.hasOwn(r, k))) o[k] = f(r[k]); if (Object.hasOwn(r, 'date') && FIELD.date(r.date)) o.date = r.date; return o; };
+  const good = { // each gives a clean record, or null if it makes no sense
+    people: r => ({ id: r.id, name: str(r.name, 40) || 'No name', role: pick(r.role, ['child', 'adult'], 'child'), mark: str(r.mark, 3), wake: time(r.wake), out: time(r.out), extra: int(r.extra, 240) }),
+    categories: r => ({ id: r.id, name: str(r.name, 40) || 'No name', color: pick(r.color, COLORS, 'grey'), order: int(r.order, 9999), hidden: r.hidden === true }),
+    tiles: r => { const l = r.last && typeof r.last === 'object' ? r.last : {}, last = {}; if (int(l.len, 1440)) last.len = l.len; if (time(l.start)) last.start = l.start; if (ids(l.who).length) last.who = ids(l.who); for (const k of ['place', 'driver']) if (str(l[k])) last[k] = str(l[k]); for (const k of ['drive', 'early']) if (int(l[k], 600)) last[k] = l[k];
+      return { id: r.id, cat: ID.test(r.cat) ? r.cat : 'other', name: str(r.name, 40) || 'No name', icon: str(r.icon, 12), color: pick(r.color, COLORS, null), order: int(r.order, 9999), hidden: r.hidden === true, big: r.big === true, active: r.active === true, kind: pick(r.kind, ['game', 'sport', 'screen', 'closed', 'free', 'plain'], 'plain'), allDay: r.allDay === true, last }; },
+    events: r => {
+      const e = { id: r.id, ...fields(r, true), zone: ZONE }; if (r.from_template && ID.test(r.from_template)) e.from_template = r.from_template;
+      if (!e.start || !e.end || e.end <= e.start) e.start = e.end = null;
+      if (!r.rule) return e.date ? e : null;
+      const q = r.rule; delete e.date; if (typeof q !== 'object' || !T.isDate(q.from) || !T.isDate(q.until) || !days(q.days).length || T.diff(q.from, q.until) > 1100) return null;
+      e.rule = { days: days(q.days), from: q.from, until: q.until, skip: arr(q.skip).filter(T.isDate), changed: {} };
+      for (const [d, c] of Object.entries(q.changed && typeof q.changed === 'object' ? q.changed : {})) if (T.isDate(d) && c && typeof c === 'object') e.rule.changed[d] = fields(c);
+      return e; } };
+  const templates = v => arr(v).filter(t => t && ID.test(t.id)).map(t => ({ id: t.id, name: str(t.name, 40) || 'Template', oneDay: t.oneDay === true, ...(T.isDate(t.until) ? { until: t.until } : {}), items: arr(t.items).filter(i => i && days(i.days).length).map(i => { const { date, ...f } = fields(i); return { ...f, tile: FIELD.tile(i.tile), who: ids(i.who), days: days(i.days) }; }) }));
+  return {
+    read(text) {
+      let f; try { f = JSON.parse(text); } catch { throw new Error('That is not an Our Week file.'); }
+      if (!f || f.app !== 'our-week' || !['backup', 'setup'].includes(f.kind)) throw new Error('That is not an Our Week file.');
+      if (!Number.isInteger(f.version) || f.version > DATA_V) throw new Error('That file is from a newer version of the app. Update this device first, then try again.');
+      if (f.kind === 'setup') return { kind: 'setup', people: arr(f.people).filter(p => p && ID.test(p.id)).map(p => ({ id: p.id, wake: time(p.wake), out: time(p.out), extra: int(p.extra, 240) })), templates: templates(f.templates), noSchool: arr(f.noSchool).filter(d => d && T.isDate(d.date)).map(d => ({ date: d.date, title: str(d.title, 80) })), footer: str(f.footer, 300) };
+      const src = Store.upgrade(f.data, f.version), data = { meta: {} }; let bad = 0;
+      if (!src || !KINDS.every(k => Array.isArray(src[k]))) throw new Error('That backup is damaged, so nothing was changed.');
+      for (const k of KINDS) { const seen = new Set(); data[k] = []; for (const r of src[k]) { const c = r && typeof r === 'object' && ID.test(r.id) && !seen.has(r.id) ? good[k](r) : null; if (c) { seen.add(c.id); data[k].push(c); } else bad++; } }
+      if (!data.people.length || !data.tiles.length || !data.categories.length) throw new Error('That backup is damaged, so nothing was changed.');
+      const m = src.meta || {}; data.meta = { templates: templates(m.templates), ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
+      return { kind: 'backup', made: isNaN(Date.parse(f.made)) ? new Date().toISOString() : f.made, data, bad };
+    },
+  };
+})();
+// Questions the screens ask about the saved data.
+const Q = {
+  tile: id => State.tiles.find(t => t.id === id) || { id, name: 'Activity', icon: '📌', last: {}, kind: 'plain', cat: 'other' },
+  person: id => State.people.find(p => p.id === id), kids: () => State.people.filter(p => p.role === 'child'), adults: () => State.people.filter(p => p.role === 'adult'),
+  color: t => t.color || (State.categories.find(c => c.id === t.cat) || {}).color || 'grey',
+  title: o => o.title || Q.tile(o.tile).name, off: o => o.status === 'cancelled' || o.status === 'rained',
+  who: o => o.who.includes('family') ? 'Family' : o.who.map(id => (Q.person(id) || {}).name).filter(Boolean).join(' and '),
+  cats: () => [...State.categories].sort((a, b) => a.order - b.order), tilesIn: cat => State.tiles.filter(t => t.cat === cat).sort((a, b) => a.order - b.order),
+  // Everything on these days. School-day routine is left out on a day marked "No school".
+  between(from, to, kid) {
+    const all = Rep.list(State.events, from, to), closed = new Set(all.filter(o => Q.tile(o.tile).kind === 'closed' && !Q.off(o)).map(o => o.date));
+    return all.filter(o => !(o.school && closed.has(o.date)) && (!kid || o.who.includes(kid) || o.who.includes('family')));
+  },
+  leave(o) { const n = (o.drive || 0) + (o.early || 0); return o.start && n ? T.shift(o.date, o.start, -n, o.zone) : null; },
+};
