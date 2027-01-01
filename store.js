@@ -1,13 +1,16 @@
 'use strict';
 // Everything stays in this device's own storage (IndexedDB). Nothing is sent anywhere.
-const DATA_V = 2;
+const DATA_V = 3;
 // MIGRATE[n] takes a whole data set from version n to n + 1. Used for this device and for older backup files.
 const MIGRATE = {
   // 2: the daily routine is planned by the app. It stays off on devices that had a schedule, until someone turns it on.
   1: d => { const { templates, ...meta } = d.meta || {}; return { ...d, meta: { ...meta, needs: STARTER.needs, school: STARTER.school, pins: [], auto: false } }; },
+  // 3: Movies, and the kinds of screen time, join the activities. Each goes next to a related one.
+  2: d => { const have = new Set(d.tiles.map(t => t.id)), near = { movies: 'outing' }, add = STARTER.tiles.filter(t => ['movies', 'show', 'video-games', 'tablet'].includes(t.id) && !have.has(t.id)).map(t => ({ ...t, order: (d.tiles.find(x => x.id === (near[t.id] || 'screen')) || t).order })); return { ...d, tiles: [...d.tiles, ...add] }; },
 };
+const SCREENS = ['screen', 'show', 'video-games', 'tablet']; // all of these share one limit
 const KINDS = ['people', 'categories', 'tiles', 'events'];
-const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine']; // settings that belong to one device, never in a backup
+const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine', 'moved']; // settings that belong to one device, never in a backup
 const State = { people: [], categories: [], tiles: [], events: [], meta: {} };
 const newId = () => { const a = crypto.getRandomValues(new Uint32Array(3)); return 'e' + [...a].map(n => n.toString(36)).join(''); };
 const Store = (() => {
@@ -69,13 +72,13 @@ const Files = (() => {
   const STATUS = ['on', 'changed', 'cancelled', 'rained'];
   const FIELD = {
     tile: v => ID.test(v) ? v : 'note', title: str, who: ids, start: time, end: time, place: str, field: v => str(v, 60), notes: v => str(v, 2000), bring: v => str(v, 500),
-    drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, along: v => v === true, date: v => T.isDate(v) ? v : undefined };
+    drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, along: v => v === true, screens: v => v === true, date: v => T.isDate(v) ? v : undefined };
   const fields = (r, all) => { const o = {}; for (const [k, f] of Object.entries(FIELD)) if (k !== 'date' && (all || Object.hasOwn(r, k))) o[k] = f(r[k]); if (Object.hasOwn(r, 'date') && FIELD.date(r.date)) o.date = r.date; return o; };
   const good = { // each gives a clean record, or null if it makes no sense
     people: r => ({ id: r.id, name: str(r.name, 40) || 'No name', role: pick(r.role, ['child', 'adult'], 'child'), mark: str(r.mark, 3), wake: time(r.wake), out: time(r.out), extra: int(r.extra, 240) }),
     categories: r => ({ id: r.id, name: str(r.name, 40) || 'No name', color: pick(r.color, COLORS, 'grey'), order: int(r.order, 9999), hidden: r.hidden === true }),
     tiles: r => { const l = r.last && typeof r.last === 'object' ? r.last : {}, last = {}; if (int(l.len, 1440)) last.len = l.len; if (time(l.start)) last.start = l.start; if (ids(l.who).length) last.who = ids(l.who); for (const k of ['place', 'driver']) if (str(l[k])) last[k] = str(l[k]); for (const k of ['drive', 'early']) if (int(l[k], 600)) last[k] = l[k];
-      return { id: r.id, cat: ID.test(r.cat) ? r.cat : 'other', name: str(r.name, 40) || 'No name', icon: str(r.icon, 12), color: pick(r.color, COLORS, null), order: int(r.order, 9999), hidden: r.hidden === true, big: r.big === true, active: r.active === true, kind: pick(r.kind, ['game', 'sport', 'screen', 'closed', 'free', 'plain'], 'plain'), allDay: r.allDay === true, last }; },
+      return { id: r.id, cat: ID.test(r.cat) ? r.cat : 'other', name: str(r.name, 40) || 'No name', icon: str(r.icon, 12), color: pick(r.color, COLORS, null), order: int(r.order, 9999), hidden: r.hidden === true, big: r.big === true, active: r.active === true, kind: pick(r.kind, ['game', 'sport', 'screen', 'closed', 'free', 'movie', 'plain'], 'plain'), allDay: r.allDay === true, last }; },
     events: r => {
       const e = { id: r.id, ...fields(r, true), zone: ZONE }; if (r.from_template && ID.test(r.from_template)) e.from_template = r.from_template;
       if (!e.start || !e.end || e.end <= e.start) e.start = e.end = null;
@@ -86,6 +89,7 @@ const Files = (() => {
       return e; } };
   const needs = v => arr(v).filter(n => n && ID.test(n.id)).map(n => ({ id: n.id, tile: FIELD.tile(n.tile), title: str(n.title, 80) || 'Activity', min: int(n.min, 600) || 15, short: Math.min(int(n.short, 600) || int(n.min, 600) || 15, int(n.min, 600) || 15), days: days(n.days), brk: n.brk === true, per: pick(n.per, ['each', 'together', 'solo'], 'each'), on: n.on !== false, at: time(n.at) }));
   const pins = v => arr(v).filter(p => p && ID.test(p.n) && ID.test(p.k) && (T.isDate(p.d) || Number.isInteger(p.w) && p.w >= 0 && p.w < 7)).map(p => ({ n: p.n, k: p.k, ...(T.isDate(p.d) ? { d: p.d } : { w: p.w }), s: time(p.s) }));
+  const picks = v => arr(v).filter(p => p && ID.test(p.k) && T.isDate(p.d) && SCREENS.includes(p.t)).map(p => ({ k: p.k, d: p.d, t: p.t }));
   const school = q => { q = q && typeof q === 'object' ? q : {}; const s = STARTER.school; return { start: time(q.start) || s.start, end: time(q.end) || s.end, home: time(q.home) || s.home, last: T.isDate(q.last) ? q.last : null }; };
   return {
     read(text) {
@@ -98,7 +102,7 @@ const Files = (() => {
       if (!src || !KINDS.every(k => Array.isArray(src[k]))) throw new Error('That backup is damaged, so nothing was changed.');
       for (const k of KINDS) { const seen = new Set(); data[k] = []; for (const r of src[k]) { const c = r && typeof r === 'object' && ID.test(r.id) && !seen.has(r.id) ? good[k](r) : null; if (c) { seen.add(c.id); data[k].push(c); } else bad++; } }
       if (!data.people.length || !data.tiles.length || !data.categories.length) throw new Error('That backup is damaged, so nothing was changed.');
-      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
+      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
       return { kind: 'backup', made: isNaN(Date.parse(f.made)) ? new Date().toISOString() : f.made, data, bad };
     },
   };

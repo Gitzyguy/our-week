@@ -8,7 +8,9 @@ function h(sel, props, ...kids) {
 }
 const $ = id => document.getElementById(id);
 let toastT;
-function toast(msg, act, fn) { const t = $('toast'); t.replaceChildren(h('span', null, msg), act ? h('button', { onclick: () => { t.className = ''; fn(); } }, act) : ''); t.className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => t.className = '', act ? 8000 : 5000); }
+// acts: [[label, what it does]]
+function say(msg, acts) { const t = $('toast'); t.replaceChildren(h('span', null, msg), ...(acts.length ? [h('div', null, acts.map(([label, fn]) => h('button', { onclick: () => { t.className = ''; fn(); } }, label)))] : [])); t.className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => t.className = '', acts.length > 1 ? 12000 : acts.length ? 8000 : 5000); }
+const toast = (msg, act, fn) => say(msg, act ? [[act, fn]] : []);
 // Runs something that saves, and says plainly if it failed.
 async function guard(fn) { try { return await fn(); } catch (e) { console.error(e); toast(/quota/i.test(e && e.name) ? 'This device is out of space, so that was not saved.' : (e && e.message) || 'That did not save. Please try again.'); } }
 // A second tap while the first is still saving does nothing.

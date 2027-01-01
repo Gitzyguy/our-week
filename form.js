@@ -2,7 +2,7 @@
 // Quick add, and the form for one activity.
 const WEEKDAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const Form = (() => {
-  const PARTS = ['title', 'who', 'start', 'end', 'place', 'field', 'notes', 'bring', 'drive', 'early', 'driver', 'status', 'school', 'along'];
+  const PARTS = ['title', 'who', 'start', 'end', 'place', 'field', 'notes', 'bring', 'drive', 'early', 'driver', 'status', 'school', 'along', 'screens'];
   const places = () => [...new Set(State.events.map(e => e.place).filter(Boolean))].slice(-30);
   function pickTile(day) {
     const cats = Q.cats().filter(c => !c.hidden).map(c => [c, Q.tilesIn(c.id).filter(t => !t.hidden)]).filter(([, t]) => t.length);
@@ -25,6 +25,7 @@ const Form = (() => {
     return [
       field('Who', who), top, times,
       Q.kids().length > 1 && (['sport', 'game'].includes(tile.kind) || f.along) && check('The other child comes along', !!f.along, v => f.along = v),
+      tile.kind === 'movie' && check('Keep the regular screen time that day too', !!f.screens, v => f.screens = v),
       field('Where (optional)', input('text', f.place, v => f.place = v, { list: 'spots', maxlength: 200, autocomplete: 'off' })), spots,
       h('details', { open: !!(f.notes || f.bring || f.field || f.title) }, h('summary', null, 'More details'),
         check('All day, no set time', !!f.allDay, v => { f.allDay = v; times.hidden = v; }),
@@ -36,11 +37,11 @@ const Form = (() => {
         check('Only on school days', !!f.school, v => f.school = v))];
   }
   const wrong = f => !f.who.length ? 'Choose who this is for.' : f.allDay ? null : !f.start ? 'Choose a start time.' : !f.end || f.end <= f.start ? 'It has to end after it starts, on the same day.' : null;
-  const tidy = f => { const o = {}; for (const k of PARTS) o[k] = f[k]; o.along = !!f.along; o.title = o.title.trim(); o.place = o.place.trim(); if (f.allDay) o.start = o.end = null; return o; };
+  const tidy = f => { const o = {}; for (const k of PARTS) o[k] = f[k]; o.along = !!f.along; o.screens = !!f.screens; o.title = o.title.trim(); o.place = o.place.trim(); if (f.allDay) o.start = o.end = null; return o; };
   const remember = (tile, r) => ({ s: 'tiles', put: { ...Q.tile(tile.id), last: { who: r.who, place: r.place, drive: r.drive, early: r.early, driver: r.driver, ...(r.start ? { start: r.start, len: T.mins(r.end) - T.mins(r.start) } : { ...(tile.last.len ? { len: tile.last.len } : {}) }) } } });
   function add(tile, day, from) {
     const l = tile.last || {}, today = T.today(), week = T.monday(day || shownWeek()), kids = Q.kids();
-    const f = from ? { ...from } : { title: '', who: l.who || (tile.cat === 'family' || tile.kind === 'closed' ? ['family'] : kids.length === 1 ? [kids[0].id] : []), start: l.start || '17:30', place: l.place || '', field: '', notes: '', bring: '', drive: l.drive || 0, early: l.early || 0, driver: l.driver || '', status: 'on', school: false, along: false, allDay: tile.allDay };
+    const f = from ? { ...from } : { title: '', who: l.who || (tile.cat === 'family' || tile.kind === 'closed' ? ['family'] : kids.length === 1 ? [kids[0].id] : []), start: l.start || '17:30', place: l.place || '', field: '', notes: '', bring: '', drive: l.drive || 0, early: l.early || 0, driver: l.driver || '', status: 'on', school: false, along: false, screens: false, allDay: tile.allDay };
     if (!from) f.end = T.clock(Math.min(1439, T.mins(f.start) + (l.len || 60)));
     let picked = from ? [] : [day || (T.monday(today) === week ? today : week)], repeat = tile.kind === 'sport' && !from, until = State.meta.until && State.meta.until > week ? State.meta.until : T.add(week, 83);
     const err = h('p.err', { role: 'alert' }), untilBox = field('Until', input('date', until, v => until = v)); untilBox.hidden = !repeat;
@@ -51,6 +52,7 @@ const Form = (() => {
       const r = { ...tidy(f), tile: tile.id, zone: ZONE }, days = [...picked].sort();
       const made = repeat ? [{ ...r, id: newId(), rule: { days: days.map(T.wd).sort(), from: days[0], until, skip: [], changed: {} } }] : days.map(date => ({ ...r, id: newId(), date }));
       await Store.save('adding ' + Q.title(r), [...made.map(put => ({ s: 'events', put })), remember(tile, r), ...(repeat ? [{ s: 'meta', put: { k: 'until', v: until } }] : [])]);
+      if (!days.includes(shownDay())) showDay(days[0]);
       closeSheet(); redraw(); undoToast('Added ' + Q.title(r) + (State.meta.auto ? '. The routine moved to fit.' : ''));
     }));
     sheet(`${tile.icon} ${tile.name}`, body(f, tile, top), [err, h('button.btn.main', { onclick: save }, 'Save')]);
@@ -64,13 +66,31 @@ const Form = (() => {
     const last = recs.at(-1), kept = scope !== 'one' && last.rule ? Object.keys(last.rule.changed).filter(d => Rep.hits(last, d)).length : 0;
     undoToast('Saved' + (kept ? `. ${kept} one-off ${kept > 1 ? 'changes were' : 'change was'} kept.` : ''));
   }
-  // Moving to another day, from dragging or from the form.
-  function move(o, date) {
-    if (date === o.date) return;
-    const label = 'moving ' + Q.title(o), go = s => change(o, { date }, s, null, label);
-    if (o.ev.rule && T.monday(date) !== T.monday(o.orig)) return guard(() => go('one'));
-    which(o, `Move to ${T.sayDay(date)}?`, go);
-  }
+  // Dragging: to another day, or to another time on the same day.
+  // It changes just that one, and the message offers every week.
+  const move = (o, date, start) => guard(async () => {
+    const title = Q.title(o), label = 'moving ' + title, other = date !== o.date, day = T.sayDay(date), before = Plan.notes(date); let steps, every, weekly;
+    if (!Plan.canMove(o)) return;
+    if (o.auto && !other) {
+      const r = Plan.tryAt(o, start); if (r.why) return toast(`${title} went back to ${T.say(o.start)}. ${r.why}`);
+      steps = [{ s: 'meta', put: { k: 'pins', v: r.pins } }]; every = `Every ${day}`; weekly = () => Store.save(label, [{ s: 'meta', put: { k: 'pins', v: Plan.pinsWith(o, start, true) } }]);
+    } else if (o.auto) { // a routine item on another day becomes an activity of its own there
+      const who = o.who.includes('family') ? Q.kids().map(k => k.id) : o.who;
+      if (Q.between(date, date).some(x => (x.need === o.need || x.tile === o.tile && x.start) && x.who.some(k => k === 'family' || who.includes(k)))) return toast(`${title} went back. ${day} already has it.`);
+      steps = [{ s: 'meta', put: { k: 'pins', v: Plan.pinsWith(o, null) } }, { s: 'events', put: { ...tidy({ ...o, title: title === Q.tile(o.tile).name ? '' : title, allDay: false }), id: newId(), tile: o.tile, date, zone: ZONE } }];
+    } else {
+      if (!other && !o.start) return toast('This is an all-day item. Tap it to give it a time.');
+      const patch = other ? { date } : { start, end: T.clock(Math.min(1439, T.mins(start) + T.mins(o.end) - T.mins(o.start))) };
+      steps = Rep.edit(o.ev, o.orig, patch, 'one', null, newId()).map(put => ({ s: 'events', put }));
+      if (o.ev.rule && T.monday(date) === T.monday(o.orig)) { every = other ? 'Every week' : o.ev.rule.days.length > 1 ? 'Every time' : `Every ${day}`; weekly = () => change(o, patch, 'later', null, label); }
+    }
+    await Store.save(label, steps); if (!State.meta.moved) await Store.set('moved', true); if (other) showDay(date); redraw();
+    const fresh = Plan.notes(date).find(n => !before.includes(n)), again = () => guard(async () => {
+      if (Store.canUndo() !== label) return toast('Something else has changed since. Tap the item to change every week.');
+      await Store.undo(); await weekly(); redraw(); undoToast(`${title} moved ${every === 'Every week' ? 'every week' : every.toLowerCase().replace(day.toLowerCase(), day)}.`);
+    });
+    say(`${title} is now ${other ? 'on ' + day : 'at ' + T.say(start)}${every ? ', just this once' : ''}.${fresh ? ' ' + fresh : ''}`, [...(every ? [[every, again]] : []), ['Undo', doUndo]]);
+  });
   function edit(o) {
     const tile = Q.tile(o.tile), rule = o.ev.rule, f = { ...o, title: o.title || '', allDay: !o.start, start: o.start || '17:30', end: o.end || '18:30' };
     let days = rule ? [...rule.days] : [], until = rule ? rule.until : T.add(o.date, 83);
@@ -80,7 +100,7 @@ const Form = (() => {
       const newRule = days.length && (!rule || !Rep.same([...days].sort(), [...rule.days].sort()) || until !== rule.until) ? { days: [...days].sort(), until } : null;
       const bad = wrong(f) || (!T.isDate(f.date) ? 'Choose a date.' : rule && !days.length ? 'Choose at least one day, or use Delete to stop it.' : newRule && (!T.isDate(until) || until < (rule ? o.orig : f.date)) ? 'The last date has to be on or after this one.' : newRule && T.diff(f.date, until) > 1000 ? 'The last date is too far away.' : newRule && !rule && !days.includes(T.wd(f.date)) ? `Repeat days should include ${T.sayDay(f.date)}, the date above.` : null);
       if (bad) return void (err.textContent = bad);
-      const now = tidy(f), patch = {}; for (const k of PARTS) if (!Rep.same(now[k], o[k] ?? (k === 'title' ? '' : k === 'along' ? false : undefined))) patch[k] = now[k];
+      const now = tidy(f), patch = {}; for (const k of PARTS) if (!Rep.same(now[k], o[k] ?? (k === 'title' ? '' : k === 'along' || k === 'screens' ? false : undefined))) patch[k] = now[k];
       if (f.date !== o.date) patch.date = f.date;
       if (!Object.keys(patch).length && !newRule) return closeSheet();
       if (rule && newRule && patch.date) return void (err.textContent = 'Change the date or the repeat days, not both at once.');
