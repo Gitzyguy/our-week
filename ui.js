@@ -16,11 +16,25 @@ const once = fn => { let busy = false; return async () => { if (busy) return; bu
 const undoToast = msg => toast(msg, 'Undo', doUndo);
 const doUndo = () => guard(async () => { const l = await Store.undo(); redraw(); toast(l ? 'Taken back: ' + l : 'Nothing to take back.'); });
 // Sheets. The phone's back button closes a sheet before it leaves the app.
-let opener = null, backStop = false;
+let opener = null, backStop = false, touched = false;
+// Keeps a sheet in the part of the screen the keyboard leaves free, so Save is always in reach.
+function clearKeyboard() {
+  const shade = document.querySelector('.shade'), v = window.visualViewport; if (!shade || !v || v.scale > 1.05) return;
+  shade.style.top = v.offsetTop + 'px'; shade.style.height = v.height + 'px';
+  const el = document.activeElement; if (el && el.matches('.sheetbody input, .sheetbody textarea')) el.scrollIntoView({ block: 'nearest' });
+}
+if (window.visualViewport) for (const n of ['resize', 'scroll']) visualViewport.addEventListener(n, clearKeyboard);
+// A tap on the dim part puts the keyboard away. If nothing was changed yet, it closes the sheet.
+function tapOutside(e) { if (e.target !== e.currentTarget) return; if (typing) typing.blur(); else if (!touched) closeSheet(); }
+let typing = null; // the browser takes the cursor out of a field before the tap arrives, so it is noted first
+addEventListener('pointerdown', () => { const el = document.activeElement; typing = el && el.matches('input:not([type=checkbox]), textarea') ? el : null; }, true);
 function sheet(title, kids, foot) {
   const layer = $('layer'); if (!layer.firstChild) opener = document.activeElement;
   const box = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' }, h('div.sheettop', null, h('h2', null, title), h('button.x', { 'aria-label': 'Close', onclick: closeSheet }, '✕')), h('div.sheetbody', null, kids), foot && h('div.sheetfoot', null, foot));
-  $('toast').className = ''; layer.replaceChildren(h('div.shade', null, box)); $('app').inert = true; box.focus({ preventScroll: true });
+  $('toast').className = ''; touched = false; layer.replaceChildren(h('div.shade', { onclick: tapOutside }, box)); clearKeyboard();
+  box.oninput = () => { touched = true; }; box.querySelector('.sheetbody').addEventListener('click', e => { if (e.target.closest('button')) touched = true; });
+  // The keyboard's own Done or Enter key saves.
+  box.onkeydown = e => { const go = box.querySelector('.sheetfoot .main'); if (e.key === 'Enter' && !e.isComposing && e.target.matches('input[type=text], input[type=number]') && go) { e.preventDefault(); e.target.blur(); go.click(); } }; $('app').inert = true; box.focus({ preventScroll: true });
   if (!backStop) { history.pushState({ sheet: 1 }, ''); backStop = true; }
   return box;
 }
