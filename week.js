@@ -45,7 +45,7 @@ const sayMade = iso => { const l = T.local(Date.parse(iso)); return `${T.sayDate
 // Repeating activities are in every week already, and games belong to one date, so only the other one-time ones are copied.
 const copyLast = once(() => guard(async () => {
   const a = shownWeek(), like = o => [o.tile, o.title, o.who, o.start].join('|'), have = new Set(Q.between(a, T.add(a, 6)).map(o => o.date + like(o)));
-  const add = State.events.filter(e => !e.rule && e.date >= T.add(a, -7) && e.date < a && !Q.off(e) && !['game', 'closed', 'movie'].includes(Q.tile(e.tile).kind) && !have.has(T.add(e.date, 7) + like(e))).map(e => ({ s: 'events', put: { ...Rep.copy(e), id: newId(), date: T.add(e.date, 7), status: 'on' } }));
+  const add = State.events.filter(e => !e.rule && !e.feed && e.date >= T.add(a, -7) && e.date < a && !Q.off(e) && !['game', 'closed', 'movie'].includes(Q.tile(e.tile).kind) && !have.has(T.add(e.date, 7) + like(e))).map(e => ({ s: 'events', put: { ...Rep.copy(e), id: newId(), date: T.add(e.date, 7), status: 'on' } }));
   if (!add.length) return toast('Nothing to copy. Repeating activities are already here, and games are not copied.');
   await Store.save('copying last week', add); redraw(); undoToast(`Copied ${add.length} ${add.length > 1 ? 'activities' : 'activity'}`);
 }));

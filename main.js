@@ -1,6 +1,6 @@
 'use strict';
 // Raise BUILD here and V in sw.js together on every release.
-const BUILD = 'v8';
+const BUILD = 'v9';
 const VIEWS = { today: todayView, week: weekView, more: Settings.moreView, tiles: Settings.tilesView, routine: Settings.routineView, steps: Kid.stepsView, kid: Kid.view };
 let view = 'week', drawnOn = null;
 function redraw() {

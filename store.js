@@ -76,6 +76,7 @@ const Files = (() => {
   const FIELD = {
     tile: v => ID.test(v) ? v : 'note', title: str, who: ids, start: time, end: time, place: str, field: v => str(v, 60), notes: v => str(v, 2000), bring: v => str(v, 500),
     drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, along: v => v === true, screens: v => v === true, date: v => T.isDate(v) ? v : undefined };
+  const feed = q => ({ id: str(q.id, 120), team: str(q.team), kind: pick(q.kind, ['game', 'practice', 'event'], 'event'), date: T.isDate(q.date) ? q.date : null, start: time(q.start), end: time(q.end), early: int(q.early, 240), place: str(q.place), field: str(q.field, 60), title: str(q.title), notes: str(q.notes, 2000), off: q.off === true });
   const fields = (r, all) => { const o = {}; for (const [k, f] of Object.entries(FIELD)) if (k !== 'date' && (all || Object.hasOwn(r, k))) o[k] = f(r[k]); if (Object.hasOwn(r, 'date') && FIELD.date(r.date)) o.date = r.date; return o; };
   const good = { // each gives a clean record, or null if it makes no sense
     people: r => ({ id: r.id, name: str(r.name, 40) || 'No name', role: pick(r.role, ['child', 'adult'], 'child'), mark: str(r.mark, 3), wake: time(r.wake), out: time(r.out), extra: int(r.extra, 240) }),
@@ -83,7 +84,7 @@ const Files = (() => {
     tiles: r => { const l = r.last && typeof r.last === 'object' ? r.last : {}, last = {}; if (int(l.len, 1440)) last.len = l.len; if (time(l.start)) last.start = l.start; if (ids(l.who).length) last.who = ids(l.who); for (const k of ['place', 'driver']) if (str(l[k])) last[k] = str(l[k]); for (const k of ['drive', 'early']) if (int(l[k], 600)) last[k] = l[k];
       return { id: r.id, cat: ID.test(r.cat) ? r.cat : 'other', name: str(r.name, 40) || 'No name', icon: str(r.icon, 12), color: pick(r.color, COLORS, null), order: int(r.order, 9999), hidden: r.hidden === true, big: r.big === true, active: r.active === true, kind: pick(r.kind, ['game', 'sport', 'screen', 'closed', 'free', 'movie', 'plain'], 'plain'), allDay: r.allDay === true, last }; },
     events: r => {
-      const e = { id: r.id, ...fields(r, true), zone: ZONE }; if (r.from_template && ID.test(r.from_template)) e.from_template = r.from_template;
+      const e = { id: r.id, ...fields(r, true), zone: ZONE }; if (r.from_template && ID.test(r.from_template)) e.from_template = r.from_template; if (r.feed && typeof r.feed === 'object' && str(r.feed.id) && !r.rule) e.feed = feed(r.feed);
       if (!e.start || !e.end || e.end <= e.start) e.start = e.end = null;
       if (!r.rule) return e.date ? e : null;
       const q = r.rule; delete e.date; if (typeof q !== 'object' || !T.isDate(q.from) || !T.isDate(q.until) || !days(q.days).length || T.diff(q.from, q.until) > 1100) return null;
@@ -94,6 +95,7 @@ const Files = (() => {
   const pins = v => arr(v).filter(p => p && ID.test(p.n) && ID.test(p.k) && (T.isDate(p.d) || Number.isInteger(p.w) && p.w >= 0 && p.w < 7)).map(p => ({ n: p.n, k: p.k, ...(T.isDate(p.d) ? { d: p.d } : { w: p.w }), s: time(p.s) }));
   const picks = v => arr(v).filter(p => p && ID.test(p.k) && T.isDate(p.d) && SCREENS.includes(p.t)).map(p => ({ k: p.k, d: p.d, t: p.t }));
   const teams = v => arr(v).slice(0, 60).filter(t => t && str(t.key) && ID.test(t.tile) && ids(t.who).length).map(t => ({ key: str(t.key), name: str(t.name), who: ids(t.who), tile: t.tile }));
+  const links = v => arr(v).slice(0, 40).filter(l => l && ID.test(l.id) && str(l.name) && /^https:\/\//i.test(str(l.url, 500))).map(l => ({ id: l.id, name: str(l.name, 40), url: str(l.url, 500), sport: ID.test(l.sport) ? l.sport : '', place: str(l.place, 80) }));
   const steps = v => arr(v).slice(0, 60).filter(s => s && ID.test(s.id)).map(s => ({ id: s.id, title: str(s.title, 80) || 'Step', icon: str(s.icon, 12) || '⭐', when: pick(s.when, ['morning', 'night'], 'morning'), school: s.school === true, on: s.on !== false }));
   const school = q => { q = q && typeof q === 'object' ? q : {}; const s = STARTER.school; return { start: time(q.start) || s.start, end: time(q.end) || s.end, home: time(q.home) || s.home, last: T.isDate(q.last) ? q.last : null }; };
   return {
@@ -108,7 +110,7 @@ const Files = (() => {
       if (!src || !KINDS.every(k => Array.isArray(src[k]))) throw new Error('That backup is damaged, so nothing was changed.');
       for (const k of KINDS) { const seen = new Set(); data[k] = []; for (const r of src[k]) { const c = r && typeof r === 'object' && ID.test(r.id) && !seen.has(r.id) ? good[k](r) : null; if (c) { seen.add(c.id); data[k].push(c); } else bad++; } }
       if (!data.people.length || !data.tiles.length || !data.categories.length) throw new Error('That backup is damaged, so nothing was changed.');
-      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), ...(Array.isArray(m.steps) ? { steps: steps(m.steps) } : {}), ...(teams(m.teams).length ? { teams: teams(m.teams) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
+      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), ...(Array.isArray(m.steps) ? { steps: steps(m.steps) } : {}), ...(teams(m.teams).length ? { teams: teams(m.teams) } : {}), ...(links(m.links).length ? { links: links(m.links) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
       return { kind: 'backup', made: isNaN(Date.parse(f.made)) ? new Date().toISOString() : f.made, data, bad };
     },
   };

@@ -6,7 +6,7 @@ const Form = (() => {
   const places = () => [...new Set(State.events.map(e => e.place).filter(Boolean))].slice(-30);
   function pickTile(day) {
     const cats = Q.cats().filter(c => !c.hidden).map(c => [c, Q.tilesIn(c.id).filter(t => !t.hidden)]).filter(([, t]) => t.length);
-    sheet('Add an activity', [h('button.btn', { onclick: () => Game.paste() }, '📋 Paste a shared game'), cats.map(([c, tiles]) => h('section', null, h('h3', null, c.name), h('div.tiles', null, tiles.map(t => h('button.tile.c-' + Q.color(t), { onclick: () => add(t, day) }, h('span.icon', { 'aria-hidden': 'true' }, t.icon), t.name)))))]);
+    sheet('Add an activity', [h('button.btn', { onclick: () => Game.paste() }, '📋 Paste a shared game'), h('button.btn', { onclick: Backup.open }, '📅 Open a team schedule file'), cats.map(([c, tiles]) => h('section', null, h('h3', null, c.name), h('div.tiles', null, tiles.map(t => h('button.tile.c-' + Q.color(t), { onclick: () => add(t, day) }, h('span.icon', { 'aria-hidden': 'true' }, t.icon), t.name)))))]);
   }
   // Fields shared by adding and editing. f is the working copy and changes as buttons are tapped.
   function body(f, tile, top) {
@@ -114,8 +114,8 @@ const Form = (() => {
       far ? await go('one') : which(o, 'Save the change for', go, !!newRule);
     }));
     const del = () => { closeSheet(); const go = async s => { const r = Rep.remove(o.ev, o.orig, s); await Store.save('deleting ' + Q.title(o), [{ s: 'events', ...r }]); redraw(); undoToast('Deleted ' + Q.title(o)); }; which(o, 'Delete ' + Q.title(o), go); };
-    const again = () => { const { ev, orig, key, id, date, ...rest } = f; add(tile, o.date, { ...rest, status: 'on' }); };
-    sheet(`${tile.icon} ${Q.title(o)}`, [body(f, tile, top), h('div.row', null, h('button.btn', { onclick: again }, 'Duplicate'), h('button.btn.danger', { onclick: del }, 'Delete'))], [err, h('button.btn.main', { onclick: save }, 'Save')]);
+    const again = () => { const { ev, orig, key, id, date, feed, ...rest } = f; add(tile, o.date, { ...rest, status: 'on' }); };
+    sheet(`${tile.icon} ${Q.title(o)}`, [Links.row(o), body(f, tile, top), h('div.row', null, h('button.btn', { onclick: again }, 'Duplicate'), h('button.btn.danger', { onclick: del }, 'Delete'))], [err, h('button.btn.main', { onclick: save }, 'Save')]);
   }
   return { pickTile, add, edit, move };
 })();
