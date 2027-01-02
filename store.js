@@ -10,7 +10,7 @@ const MIGRATE = {
 };
 const SCREENS = ['screen', 'show', 'video-games', 'tablet']; // all of these share one limit
 const KINDS = ['people', 'categories', 'tiles', 'events'];
-const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine', 'moved', 'share', 'ticks', 'news']; // settings that belong to one device, never in a backup
+const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine', 'moved', 'share', 'ticks', 'news', 'fields', 'maps', 'mapsAt', 'sizes']; // settings that belong to one device, never in a backup
 const State = { people: [], categories: [], tiles: [], events: [], meta: {} };
 const newId = () => { const a = crypto.getRandomValues(new Uint32Array(3)); return 'e' + [...a].map(n => n.toString(36)).join(''); };
 const Store = (() => {
@@ -77,7 +77,7 @@ const Files = (() => {
     tile: v => ID.test(v) ? v : 'note', title: str, who: ids, start: time, end: time, place: str, field: v => str(v, 60), notes: v => str(v, 2000), bring: v => str(v, 500),
     drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, along: v => v === true, screens: v => v === true, date: v => T.isDate(v) ? v : undefined };
   const feed = q => ({ id: str(q.id, 120), team: str(q.team), kind: pick(q.kind, ['game', 'practice', 'event'], 'event'), date: T.isDate(q.date) ? q.date : null, start: time(q.start), end: time(q.end), early: int(q.early, 240), place: str(q.place), field: str(q.field, 60), title: str(q.title), notes: str(q.notes, 2000), off: q.off === true });
-  const fields = (r, all) => { const o = {}; for (const [k, f] of Object.entries(FIELD)) if (k !== 'date' && (all || Object.hasOwn(r, k))) o[k] = f(r[k]); if (Object.hasOwn(r, 'date') && FIELD.date(r.date)) o.date = r.date; return o; };
+  const fields = (r, all) => { const o = {}; for (const [k, f] of Object.entries(FIELD)) if (k !== 'date' && (all || Object.hasOwn(r, k))) o[k] = f(r[k]); if (Object.hasOwn(r, 'date') && FIELD.date(r.date)) o.date = r.date; if (r.side === 'home' || r.side === 'away') o.side = r.side; return o; };
   const good = { // each gives a clean record, or null if it makes no sense
     people: r => ({ id: r.id, name: str(r.name, 40) || 'No name', role: pick(r.role, ['child', 'adult'], 'child'), mark: str(r.mark, 3), wake: time(r.wake), out: time(r.out), extra: int(r.extra, 240) }),
     categories: r => ({ id: r.id, name: str(r.name, 40) || 'No name', color: pick(r.color, COLORS, 'grey'), order: int(r.order, 9999), hidden: r.hidden === true }),

@@ -41,6 +41,7 @@ const Kid = (() => {
       h('button.krow' + (done.includes(r.id) ? '.ticked' : '') + (show === auto && r.end && r.start <= n.time && r.end > n.time ? '.cur' : ''), { 'aria-pressed': String(done.includes(r.id)), 'data-k': r.id, onclick: () => tick(k, r.id) }, h('span.kicon', { 'aria-hidden': 'true' }, r.icon), h('span.kname', null, r.title, r.leave && h('span.ksub', null, 'Leave at ' + T.say(r.leave, true)), r.bring && h('span.ksub', null, 'Bring: ' + r.bring)), r.start && h('span.ktime', null, T.say(r.start, true)), h('span.kbox', { 'aria-hidden': 'true' }, '✓'));
     return [
       h('header.khead', null, h('h1', null, `${p.name}, ${T.sayDay(n.date)}`), h('b', null, T.say(n.time, true))),
+      h('button.btn', { onclick: () => openFull(true) }, '📅 See the whole week'),
       preview && !Family.kid() && h('div.row', null, h('p.sub', null, 'This is what a child sees.'), h('button.btn.sm', { onclick: () => { preview = null; go('more'); } }, 'Back to my view')),
       fresh.length > 0 && h('section.bring.news', null, h('h2', null, 'What changed'), h('ul', null, fresh.map(t => h('li', null, t))), h('button.btn.sm', { onclick: () => guard(async () => { await Store.set('news', null); redraw(); }) }, 'OK, got it')),
       x.notes.length > 0 && h('p.warn', null, x.notes.join(', ')),
@@ -61,7 +62,11 @@ const Kid = (() => {
   const shift = (i, n) => { const l = [...steps()], j = i + n; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; keep(l, 'reordering'); };
   const stepsView = () => { const l = steps(); return [h('header.bar', null, h('button.round', { 'aria-label': 'Back', onclick: () => go('more') }, '‹'), h('div.mid', null, h('h1', null, 'Morning and bedtime steps'))), h('p.foot', null, 'Small steps shown only on the kids\' screen. They have no clock time.'),
     h('section.panel', null, l.map((s, i) => h('div.line', null, h('button.grow', { onclick: () => edit(s) }, h('span.dot.c-grey', null, s.icon), h('span', null, s.title, h('span.sub', null, !s.on ? 'Off' : (s.when === 'morning' ? 'Morning' : 'Before bed') + (s.school ? ', school days' : '')))), h('button.step', { 'aria-label': `Move ${s.title} up`, disabled: !i, onclick: () => shift(i, -1) }, '↑'), h('button.step', { 'aria-label': `Move ${s.title} down`, disabled: i === l.length - 1, onclick: () => shift(i, 1) }, '↓'))), h('button.btn.sm', { onclick: () => edit({ id: newId(), title: '', icon: '', when: 'morning', school: false, on: true }, true) }, 'Add a step'))]; };
-  return { view, stepsView, parts, partAt, show(k) { preview = k; picked = null; go('kid'); }, reset() { preview = picked = null; } };
+  // The whole week, to look at only. It goes back to the day by itself after a few minutes without a touch.
+  let full = false, seen = 0; addEventListener('pointerdown', () => { seen = Date.now(); }, true);
+  const openFull = v => { full = v; seen = Date.now(); weekStart = dayPick = kidFilter = null; go(v ? 'week' : 'kid'); }, idle = () => { if (full && Date.now() - seen > 5 * 60000) { closeSheet(); openFull(false); } };
+  const back = () => h('button.btn.main', { onclick: () => openFull(false) }, '‹ Back to my day');
+  return { full: () => full, openFull, back, idle, view, stepsView, parts, partAt, show(k) { preview = k; picked = null; full = false; go('kid'); }, reset() { preview = picked = null; full = false; } };
 })();
 // What a device that only shows the schedule opens for an item. It has no way to change it.
 function showOnly(o) { const l = !Q.off(o) && Q.leave(o); sheet(`${Q.tile(o.tile).icon} ${Q.title(o)}`, [h('p.big2', null, `${T.sayDay(o.date)}, ${sayTime(o)}`), h('p', null, Q.who(o)), statusWord(o) && h('p.flag', null, statusWord(o)), l && h('p', null, 'Leave at ' + T.say(l.time)), o.driver && Q.person(o.driver) && h('p', null, Q.person(o.driver).name + ' drives'), o.bring && h('p', null, 'Bring: ' + o.bring), h('p.sub', null, 'To change it, use the phone that sends the schedule.')]); }

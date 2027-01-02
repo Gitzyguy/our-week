@@ -56,3 +56,6 @@ button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;bo
 @media(max-width:480px){.khead h1{font-size:25px}.kparts button{font-size:16px}.kparts span{display:block}.now h2{font-size:28px}.krow{padding:8px 12px;gap:10px}.kname{font-size:20px}.ktime{font-size:17px}.kicon{font-size:30px;width:38px}}
 .parts{flex-wrap:nowrap;margin-bottom:8px}.parts .chip{flex:1;min-width:0;padding:6px 4px;border-radius:10px;font-size:16px}
 a.btn{display:inline-flex;align-items:center;color:inherit;text-decoration:none}.out{border-color:#17559c;color:#17559c!important}
+.fields{background:#e4ecf5;border-left:6px solid var(--navy);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}.fields.shut{background:#ffdcd8;border-color:#a31515}
+.pmap,.pfield{display:block;width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:12px;font-family:inherit}.pfield{max-width:360px;margin:6px auto}
+.card.small .txt{flex-wrap:wrap;min-width:0}.card.small .name{min-width:min(100%,3.9em);overflow-wrap:normal}

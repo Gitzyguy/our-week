@@ -3,8 +3,8 @@
 const Print = (() => {
   const SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   function page(a, kid) {
-    const all = Q.between(a, T.add(a, 6), kid), p = kid && Q.person(kid), kids = p ? [p] : Q.kids(), many = !kid && Q.kids().length > 1;
-    const item = o => { const t = Q.tile(o.tile), word = statusWord(o), leave = Q.leave(o); return h('div.pi.c-' + Q.color(t) + (Q.off(o) ? '.off' : ''), null, o.start && h('b', null, sayTime(o, true)), h('div.pn', null, Q.title(o)), h('div.pw', null, t.icon, ' ', (many || o.who.includes('family')) && [badge(o), ' ', Q.who(o)]), word && h('div.pf', null, word), o.place || o.field ? h('div.ps', null, [o.place, o.field].filter(Boolean).join(', ')) : null, leave && !Q.off(o) && h('div.ps', null, 'Leave ' + T.say(leave.time, true)), o.bring && h('div.ps', null, 'Bring: ' + o.bring)); };
+    const all = kid ? Q.between(a, T.add(a, 6), kid) : oneEach(Q.between(a, T.add(a, 6))), p = kid && Q.person(kid), kids = p ? [p] : Q.kids(), many = !kid && Q.kids().length > 1;
+    const item = o => { const t = Q.tile(o.tile), word = statusWord(o), leave = Q.leave(o); return h('div.pi.c-' + Q.color(t) + (Q.off(o) ? '.off' : ''), null, o.start && h('b', null, sayTime(o, true)), h('div.pn', null, Q.title(o)), h('div.pw', null, t.icon, ' ', (many || o.who.includes('family')) && [badge(o), ' ', Q.who(o), many && comes(o) ? '. ' + comes(o) : '']), word && h('div.pf', null, word), o.place || o.field ? h('div.ps', null, [o.place, o.field].filter(Boolean).join(', ')) : null, leave && !Q.off(o) && h('div.ps', null, 'Leave ' + T.say(leave.time, true)), o.bring && h('div.ps', null, 'Bring: ' + o.bring)); };
     const days = [0, 1, 2, 3, 4, 5, 6].map(n => { const d = T.add(a, n), big = all.filter(o => o.date === d && Q.tile(o.tile).big); return h('div.pd', null, h('h2', null, SHORT[T.wd(d)], h('span', null, ' ' + +d.slice(8))), big.map(item)); });
     // The routine goes under each day in time order. Free time is what is left, so it is not printed.
     const everyone = o => !many || o.who.includes('family') || Q.kids().every(c => o.who.includes(c.id));

@@ -6,7 +6,7 @@ const Form = (() => {
   const places = () => [...new Set(State.events.map(e => e.place).filter(Boolean))].slice(-30);
   function pickTile(day) {
     const cats = Q.cats().filter(c => !c.hidden).map(c => [c, Q.tilesIn(c.id).filter(t => !t.hidden)]).filter(([, t]) => t.length);
-    sheet('Add an activity', [h('button.btn', { onclick: () => Game.paste() }, '📋 Paste a shared game'), h('button.btn', { onclick: Backup.open }, '📅 Open a team schedule file'), cats.map(([c, tiles]) => h('section', null, h('h3', null, c.name), h('div.tiles', null, tiles.map(t => h('button.tile.c-' + Q.color(t), { onclick: () => add(t, day) }, h('span.icon', { 'aria-hidden': 'true' }, t.icon), t.name)))))]);
+    sheet('Add an activity', [h('button.btn', { onclick: () => Game.paste() }, '📋 Paste a shared game or practice'), h('button.btn', { onclick: Backup.open }, '📅 Open a team schedule file'), cats.map(([c, tiles]) => h('section', null, h('h3', null, c.name), h('div.tiles', null, tiles.map(t => h('button.tile.c-' + Q.color(t), { onclick: () => add(t, day) }, h('span.icon', { 'aria-hidden': 'true' }, t.icon), t.name)))))]);
   }
   // Fields shared by adding and editing. f is the working copy and changes as buttons are tapped.
   function body(f, tile, top) {
@@ -46,7 +46,7 @@ const Form = (() => {
   // more: for a game that was read from a message. notes to show on top, and steps to save with it.
   function add(tile, day, from, more) {
     const l = tile.last || {}, today = T.today(), week = T.monday(day || shownWeek()), kids = Q.kids();
-    const f = from ? { ...from } : { title: '', who: l.who || (tile.cat === 'family' || tile.kind === 'closed' ? ['family'] : kids.length === 1 ? [kids[0].id] : []), start: l.start || '17:30', place: l.place || '', field: '', notes: '', bring: '', drive: l.drive || 0, early: l.early || 0, driver: l.driver || '', status: 'on', school: false, along: false, screens: false, allDay: tile.allDay };
+    const f = from ? { ...from } : { title: '', who: l.who || (tile.cat === 'family' || tile.kind === 'closed' ? ['family'] : kids.length === 1 ? [kids[0].id] : []), start: l.start || '17:30', place: l.place || '', field: '', notes: '', bring: '', drive: l.drive || 0, early: l.early || 0, driver: l.driver || '', status: 'on', school: false, along: tile.kind === 'game', screens: false, allDay: tile.allDay };
     if (!from) f.end = T.clock(Math.min(1439, T.mins(f.start) + (l.len || 60)));
     let picked = from && !more ? [] : [day || (T.monday(today) === week ? today : week)], repeat = tile.kind === 'sport' && !from, until = State.meta.until && State.meta.until > week ? State.meta.until : T.add(week, 83);
     const err = h('p.err', { role: 'alert' }), untilBox = field('Until', input('date', until, v => until = v)); untilBox.hidden = !repeat;
@@ -60,7 +60,7 @@ const Form = (() => {
       if (!days.includes(shownDay())) showDay(days[0]);
       closeSheet(); redraw(); undoToast('Added ' + Q.title(r) + (State.meta.auto ? '. The routine moved to fit.' : ''));
     }));
-    sheet(`${tile.icon} ${more ? f.title : tile.name}`, [more && more.notes.map(n => h('p.warn', null, n)), more && h('p.big2', null, `${T.sayDay(day)}, ${T.sayDate(day, true)}`), body(f, tile, top)], [err, h('button.btn.main', { onclick: save }, 'Save')]);
+    sheet(`${tile.icon} ${more && f.title || tile.name}`, [more && more.notes.map(n => h('p.warn', null, n)), more && h('p.big2', null, `${T.sayDay(day)}, ${T.sayDate(day, true)}`), body(f, tile, top)], [err, h('button.btn.main', { onclick: save }, 'Save')]);
   }
   // Asks which ones a change is for. Something that does not repeat needs no question.
   const which = (o, title, go, noOne) => !o.ev.rule ? guard(() => go('all')) : ask(title, 'This one repeats. Which ones?', [...(noOne ? [] : [['Just this one, ' + T.sayDate(o.date), () => go('one')]]), ['This and later', () => go('later')], ['All of them', () => go('all')], ['Go back', null, 'quiet']]);
@@ -70,6 +70,17 @@ const Form = (() => {
     await Store.save(label, recs.map(put => ({ s: 'events', put }))); redraw();
     const last = recs.at(-1), kept = scope !== 'one' && last.rule ? Object.keys(last.rule.changed).filter(d => Rep.hits(last, d)).length : 0;
     undoToast('Saved' + (kept ? `. ${kept} one-off ${kept > 1 ? 'changes were' : 'change was'} kept.` : ''));
+  }
+  async function setStatus(o, v) { await change(o, { status: v }, 'one', null, 'changing ' + Q.title(o)); }
+  const erase = o => { const go = async s => { const r = Rep.remove(o.ev, o.orig, s); await Store.save('deleting ' + Q.title(o), [{ s: 'events', ...r }]); redraw(); undoToast('Deleted ' + Q.title(o)); }; which(o, 'Delete ' + Q.title(o), go); };
+  const copyOf = o => { const { ev, orig, key, id, date, feed, side, ...rest } = o; add(Q.tile(o.tile), o.date, { ...rest, title: o.title || '', allDay: !o.start, start: o.start || '17:30', end: o.end || '18:30', status: 'on' }); };
+  // Held and let go in the same place: the things people do most, without opening the whole form.
+  function menu(o, why) {
+    const then = fn => () => { closeSheet(); fn(); }, b = (text, fn, cls = '') => h('button.btn' + cls, { onclick: then(fn) }, text), day = T.sayDay(o.date), off = Q.off(o);
+    const skip = each => guard(async () => { await Store.save('skipping ' + Q.title(o), [{ s: 'meta', put: { k: 'pins', v: Plan.pinsWith(o, null, each) } }]); redraw(); undoToast(`${Q.title(o)} is off ${each ? 'every ' + day : 'for ' + T.sayDate(o.date)}.`); });
+    const list = o.auto ? [b('Open', () => Plan.explain(o)), ...(Plan.canMove(o) ? [b(`Skip it on ${T.sayDate(o.date)}`, () => skip(false)), b(`Skip it every ${day}`, () => skip(true))] : [])] :
+      [b('✏️ Open and change', () => edit(o)), Maps.mine(o) ? b('🗺 Field map', () => Maps.open(o)) : null, off ? b('Back on', () => guard(() => setStatus(o, 'on'))) : b('🚫 Mark as cancelled', () => guard(() => setStatus(o, 'cancelled'))), !off && ['sport', 'game'].includes(Q.tile(o.tile).kind) ? b('🌧 Mark as rained out', () => guard(() => setStatus(o, 'rained'))) : null, b('Duplicate', () => copyOf(o)), b('Delete', () => erase(o), '.danger')];
+    sheet(`${Q.tile(o.tile).icon} ${Q.title(o)}`, [h('p.sub', null, `${day}, ${sayTime(o)}`), why && h('p.sub', null, why), h('div.stack', null, list)]);
   }
   // Dragging: to another day, or to another time on the same day.
   // It changes just that one, and the message offers every week.
@@ -113,9 +124,8 @@ const Form = (() => {
       closeSheet();
       far ? await go('one') : which(o, 'Save the change for', go, !!newRule);
     }));
-    const del = () => { closeSheet(); const go = async s => { const r = Rep.remove(o.ev, o.orig, s); await Store.save('deleting ' + Q.title(o), [{ s: 'events', ...r }]); redraw(); undoToast('Deleted ' + Q.title(o)); }; which(o, 'Delete ' + Q.title(o), go); };
-    const again = () => { const { ev, orig, key, id, date, feed, ...rest } = f; add(tile, o.date, { ...rest, status: 'on' }); };
-    sheet(`${tile.icon} ${Q.title(o)}`, [Links.row(o), body(f, tile, top), h('div.row', null, h('button.btn', { onclick: again }, 'Duplicate'), h('button.btn.danger', { onclick: del }, 'Delete'))], [err, h('button.btn.main', { onclick: save }, 'Save')]);
+    const del = () => { closeSheet(); erase(o); }, again = () => copyOf({ ...o, ...f });
+    sheet(`${tile.icon} ${Q.title(o)}`, [Maps.button(o), Links.row(o), body(f, tile, top), h('div.row', null, h('button.btn', { onclick: again }, 'Duplicate'), h('button.btn.danger', { onclick: del }, 'Delete'))], [err, h('button.btn.main', { onclick: save }, 'Save')]);
   }
-  return { pickTile, add, edit, move };
+  return { pickTile, add, edit, move, menu };
 })();
