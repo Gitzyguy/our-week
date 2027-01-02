@@ -40,6 +40,8 @@ const Family = (() => {
     for (const k of KINDS) d[k].sort((a, b) => a.id < b.id ? -1 : 1);
     words(d, s => names.reduce((t, [re, to]) => t.replace(re, to), s));
     d.people.forEach(p => { const n = count[p.role]++; p.name = p.role === 'child' ? 'Child ' + 'ABCDEFGH'[n % 8] : 'Adult ' + (n + 1); p.mark = p.name.slice(-1); });
+    // Worked out here, because the notes that may say home or away are not sent.
+    d.events.forEach(e => { if (!e.rule && !e.jersey) e.jersey = jerseyOf(e); });
     d.events.forEach(e => { delete e.feed; e.place = e.field = e.notes = ''; if (e.rule) Object.values(e.rule.changed).forEach(c => { delete c.place; delete c.field; delete c.notes; }); });
     d.tiles.forEach(t => { if (t.last) { t.last = { ...t.last }; delete t.last.place; } }); delete d.meta.footer; delete d.meta.teams; delete d.meta.links; return d;
   }
@@ -48,10 +50,11 @@ const Family = (() => {
   const there = async key => { const l = await call(key, `contents/?ref=${branch}`), f = Array.isArray(l) && l.find(x => x.name === FILE); return f ? f.sha : ''; };
 
   // ---- Sending ----
-  async function send(force) {
-    const c = cfg(), data = JSON.stringify(bare()), print = to64(await hash('SHA-256', bytes(data))); if (!force && print === c.print) return false;
-    const now = await there(c.key); if (now && now !== c.rev && now !== c.trying && !force) throw fail('newer', 'Another phone has sent a schedule since this one did.');
-    const box = await shut(await lockKey(c.lock), JSON.stringify({ app: 'our-week', kind: 'backup', version: DATA_V, made: new Date().toISOString(), data: JSON.parse(data) })), sha = await shaOf(box); await save({ trying: sha });
+  async function send(how) {
+    const force = how === true, c = cfg(), data = JSON.stringify(bare()), print = to64(await hash('SHA-256', bytes(data))); if (!how && print === c.print && !c.trying) { if (c.error) await save({ error: '', code: '' }); return false; }
+    const now = await there(c.key); if (how === 'check' && print === c.print && now && now === c.rev) { await save({ error: '', code: '' }); return false; }
+    if (now && now !== c.rev && now !== c.trying && !force) throw fail('newer', 'Another phone has sent a schedule since this one did.');
+    const box = await shut(await lockKey(c.lock), JSON.stringify({ app: 'our-week', kind: 'backup', version: DATA_V, made: new Date().toISOString(), data: JSON.parse(data) })), sha = await shaOf(box); await save({ ...(now ? { rev: now } : {}), trying: sha });
     const r = await call(c.key, 'contents/' + FILE, { body: { message: 'Update', content: to64(box), branch, ...(now ? { sha: now } : {}) } });
     await save({ rev: r.content.sha, trying: '', print, at: Date.now(), error: '' }); return true;
   }
@@ -66,13 +69,13 @@ const Family = (() => {
   function changes(was, now) {
     const out = [], left = [...now], today = T.today(), day = d => d === today ? 'today' : d === T.add(today, 1) ? 'tomorrow' : 'on ' + T.sayDay(d), at = o => o.start ? ' at ' + T.say(o.start) : '', take = fn => { const i = left.findIndex(fn); return i < 0 ? null : left.splice(i, 1)[0]; };
     const pairs = was.map(o => [o, take(n => n.key === o.key)]).map(([o, n]) => [o, n || take(x => x.tile === o.tile && x.date === o.date)]);
-    for (const [o, n] of pairs) { const t = Q.title(n || o); if (!n) { if (!Q.off(o) && o.date >= today) out.push(`${t} ${day(o.date)} was taken off.`); } else if (Q.off(n) && !Q.off(o)) out.push(`${t} ${day(n.date)} is ${n.status === 'rained' ? 'rained out' : 'cancelled'}.`); else if (!Q.off(n) && Q.off(o)) out.push(`${t} is back on ${day(n.date)}${at(n)}.`); else if (n.date !== o.date) out.push(`${t} moved to ${day(n.date).replace(/^on /, '')}${at(n)}.`); else if (n.start !== o.start && n.start) out.push(`${t} ${day(n.date)} is now${at(n)}.`); }
+    for (const [o, n] of pairs) { const t = Q.title(n || o); if (!n) { if (!Q.off(o) && o.date >= today) out.push(`${t} ${day(o.date)} was taken off.`); } else if (Q.off(n) && !Q.off(o)) out.push(`${t} ${day(n.date)} is ${n.status === 'rained' ? 'rained out' : 'cancelled'}.`); else if (!Q.off(n) && Q.off(o)) out.push(`${t} is back on ${day(n.date)}${at(n)}.`); else if (n.date !== o.date) out.push(`${t} moved to ${day(n.date).replace(/^on /, '')}${at(n)}.`); else if (n.start !== o.start && n.start) out.push(`${t} ${day(n.date)} is now${at(n)}.`); else if (wears(n) && n.jersey !== o.jersey) out.push(`${t} ${day(n.date)}: ${wears(n).toLowerCase()}.`); }
     left.filter(n => !Q.off(n)).forEach(n => out.push(`New: ${Q.title(n)} ${day(n.date)}${at(n)}.`)); return out;
   }
   async function look() {
     const c = cfg(), now = await there(c.key); if (!now || now === c.rev) { if (c.error || !c.seen || Date.now() - c.seen > 5 * MINUTE) await save({ error: '', seen: Date.now() }); return false; }
     const f = await fetchAt(c, now); if (!following() || cfg().lock !== c.lock) return false;
-    const was = coming(c.kid); await Store.follow({ ...f, data: named(f.data, names()) }); const list = changes(was, coming(c.kid));
+    let was = null; try { was = coming(c.kid); } catch (e) { console.warn(e); } await Store.follow({ ...f, data: named(f.data, names()) }); const list = was ? changes(was, coming(c.kid)) : [];
     if (list.length) { const old = State.meta.news; await Store.set('news', { d: T.today(), list: [...new Set([...list, ...(old && old.d === T.today() ? old.list : [])])].slice(0, 6) }); }
     await save({ rev: now, at: Date.now(), seen: Date.now(), error: '' }); return true;
   }
@@ -82,11 +85,11 @@ const Family = (() => {
     if (!cfg()) return Promise.resolve(''); if (running) { again = true; return running; }
     return running = (async () => {
       try { const did = sending() ? await send(force) : await look(); notBefore = 0; if (did && following()) fresh(); return ''; }
-      catch (e) { if (e.code !== 'offline') { if (!e.code) console.warn(e); notBefore = Date.now() + (e.code === 'raced' ? 0 : 10 * MINUTE); if (cfg() && cfg().error !== e.message) await save({ error: e.message, code: e.code || '' }).catch(() => {}); } return e.message; }
+      catch (e) { if (e.code !== 'offline') { if (!e.code) console.warn(e); notBefore = Date.now() + (e.code === 'raced' ? 0 : 10 * MINUTE); if (cfg() && cfg().error !== e.message) { await save({ error: e.message, code: e.code || '' }).catch(() => {}); fresh(); } } return e.message; }
       finally { running = null; if (again) { again = false; touched(); } }
     })();
   }
-  const quiet = () => !$('layer').firstChild && !Drag.on(), fresh = () => { if (quiet()) redraw(); };
+  const quiet = () => !$('layer').firstChild && !Drag.on(), fresh = () => { if (quiet()) redraw(); else late = true; };
   // Called after every saved change. Waits a moment, so a few quick changes go out together.
   function touched() { if (!sending()) return; clearTimeout(timer); timer = setTimeout(() => { if (Date.now() >= notBefore) run(); }, 1500); }
 
@@ -103,7 +106,7 @@ const Family = (() => {
       await begin(!!now);
     };
     const begin = async () => { const was = cfg(); await Store.set('share', { role: 'send', key, lock: was && was.lock || random32(), rev: '', print: '' }); let bad; if (running) await running; bad = await run(true); if (bad) { await Store.set('share', was); throw fail('send', bad); } closeSheet(); redraw(); sheet('Automatic updates are on', [h('p.done', null, h('span', { 'aria-hidden': 'true' }, '✓'), h('span', null, 'Your schedule was sent')), h('p', null, 'From now on this phone sends each change by itself. Now add each iPad.')], [h('div.stack', null, h('button.btn.main', { onclick: addDevice }, 'Add an iPad or phone'), h('button.btn.quiet', { onclick: closeSheet }, 'Later'))]); };
-    const box = h('button.btn.main', {}, 'Turn it on'); sheet(c ? 'Use a new key' : 'Update the iPads automatically', [h('p', null, 'This phone sends a locked copy of the schedule to your private GitHub storage. The iPads pick it up by themselves. GitHub cannot read it.'), h('p', null, 'Names, places and notes are not sent. Titles and what to bring are sent, locked.'), field('GitHub key', input('password', '', v => key = v, { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'github_pat_...' })), c && h('p', null, 'The iPads use the same key, so add each one again after this.')], [err, box]); box.onclick = step(err, () => go(false));
+    const box = h('button.btn.main', {}, 'Turn it on'); sheet(c ? 'Use a new key' : 'Update the iPads automatically', [h('p', null, 'This phone sends a locked copy of the schedule to your private GitHub storage. The iPads pick it up by themselves. GitHub cannot read it.'), h('p', null, 'Names, places and notes are not sent. Titles and what to bring are sent, locked.'), field('GitHub key', input('password', '', v => key = v, { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'github_pat_...' })), c && h('p', null, 'The iPads use the same key, so after this, add each one again: save a new file here, then on the iPad tap "Open a new file from the phone" under Family devices.')], [err, box]); box.onclick = step(err, () => go(false));
   }
   const random32 = () => to64(random(32));
   const code = () => { const A = 'abcdefghjkmnpqrstuvwxyz23456789', out = []; while (out.length < 16) { const n = random(1)[0]; if (n < 248) out.push(A[n % 31]); } return out.join('').replace(/(.{4})(?=.)/g, '$1-'); };
@@ -117,7 +120,7 @@ const Family = (() => {
   }
   function join(f) {
     let pass = ''; const err = h('p.err', { role: 'alert' }), go = h('button.btn.main', {}, 'Open it');
-    sheet('Add this device', [h('p', null, 'This device will show the family schedule and keep itself up to date. Changes are made on the phone that sends.'), field('Passphrase', input('text', '', v => pass = v, { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }))], [err, go]);
+    sheet('Add this device', [install(), h('p', null, 'This device will show the family schedule and keep itself up to date. Changes are made on the phone that sends.'), field('Passphrase', input('text', '', v => pass = v, { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }))], [err, go]);
     go.onclick = step(err, async () => {
       let at; try { at = JSON.parse(await unlock(await passKey(pass, from64(f.salt)), from64(f.box))); } catch { throw fail('pass', 'That passphrase does not open this file. Check it and try again.'); }
       if (!at || !keyOk(at.key) || !lockOk(at.lock) || !Array.isArray(at.names)) throw fail('bad', 'This file is damaged. Make a new one on the phone that sends.');
@@ -130,17 +133,24 @@ const Family = (() => {
     sheet('Who is this device for?', [had && h('p.warn', null, 'This replaces the schedule on this device.'), h('div.stack', null, kids.map(k => h('button.btn.main', { onclick: once(() => start(k.id)) }, k.name)), h('button.btn', { onclick: once(() => start(null)) }, 'The whole family (view only)')), h('p.sub', null, 'A child sees big pictures and only this part of the day. You can change this later.')]);
   }
   const ago = ms => ms ? sayMade(new Date(ms).toISOString()) : 'not yet';
-  const check = once(async () => { toast('Checking...'); notBefore = 0; const bad = await run(); redraw(); toast(bad || (sending() ? 'The newest schedule is online.' : 'This device is up to date.')); });
+  const check = once(async () => { toast('Checking...'); notBefore = 0; const bad = await run(sending() ? 'check' : undefined); redraw(); toast(bad || (sending() ? 'The newest schedule is online.' : 'This device is up to date.')); });
   const stop = () => ask(sending() ? 'Stop sending?' : 'Stop following?', sending() ? 'The iPads keep the last schedule they got, and no longer update. To close access fully, also delete the key on GitHub.' : 'The schedule stays here, and can be changed by hand on this device.', [['Stop', async () => { await Store.set('share', null); await Store.set('news', null); window.home(); }, 'danger'], ['Cancel', null, 'quiet']]);
   const line = (t, fn, sub) => h('button.line.grow', { onclick: fn }, h('span', null, t, sub && h('span.sub', null, sub)));
-  const trouble = () => cfg() && cfg().error ? h('p.warn', null, (sending() ? 'The iPads are not getting changes. ' : 'This device is not getting changes. ') + cfg().error) : null;
+  const trouble = () => cfg() && cfg().error ? h('p.warn', null, (sending() ? 'The iPads are not getting changes. ' : 'This device is not getting changes. ') + cfg().error) : stale() ? h('p.warn', null, `This schedule may be old. It was last checked ${ago(cfg().seen)}.`) : null;
+  // A device that follows and has not reached the schedule for a day, or whose key has stopped working.
+  const stale = () => following() && (Date.now() - (cfg().seen || cfg().at || 0) > 864e5 || !!cfg().error && ['key', 'missing', 'lock', 'readonly'].includes(cfg().code));
+  const kidStale = () => stale() ? h('p.warn', null, `Ask a grown-up to check this iPad. It has not been updated since ${ago(cfg().seen || cfg().at)}.`) : null;
+  // On an iPad, Safari and the Home Screen icon each keep their own data, so setting it up in Safari leaves the icon empty.
+  const install = () => navigator.standalone === false ? h('div.warn', null, h('p', null, h('b', null, 'Put Our Week on the Home Screen first.')), h('p', null, 'Tap Share, then "Add to Home Screen", and open it from there. What you set up in Safari does not carry over.')) : null;
   // The part of the More page about the other devices.
-  const panel = () => h('section.panel', null, h('h2', null, 'Family devices'), trouble(), !cfg() ? line('Update the iPads automatically', turnOn, 'Each change on this phone shows up there') : sending() ? [h('p.sub', null, 'Last sent: ' + ago(cfg().at)), cfg().code === 'newer' && cfg().error ? line('Send this phone\'s schedule instead', () => ask('Replace what is online?', 'This phone\'s schedule takes the place of the other one.', [['Replace it', async () => { const bad = await run(true); redraw(); toast(bad || 'Sent.'); }, 'main'], ['Cancel', null, 'quiet']])) : null, line('Add an iPad or phone', addDevice), line('Check now', check), line('Use a new key', turnOn), line('Stop sending', stop)] : [h('p.sub', null, `Schedule from ${ago(cfg().at)}. Last checked ${ago(cfg().seen)}.`), line('Check for changes now', check), line('Who this device is for', switchKid, kid() ? Q.person(kid()).name : 'The whole family'), line('Change names', () => Settings.names(), 'Only on this device'), line('Stop following', stop)]);
+  const panel = () => h('section.panel', null, h('h2', null, 'Family devices'), trouble(), !cfg() ? line('Update the iPads automatically', turnOn, 'Each change on this phone shows up there') : sending() ? [h('p.sub', null, 'Last sent: ' + ago(cfg().at)), cfg().code === 'newer' && cfg().error ? line('Send this phone\'s schedule instead', () => ask('Replace what is online?', 'This phone\'s schedule takes the place of the other one.', [['Replace it', async () => { const bad = await run(true); redraw(); toast(bad || 'Sent.'); }, 'main'], ['Cancel', null, 'quiet']])) : null, line('Add an iPad or phone', addDevice), line('Check now', check), line('Use a new key', turnOn), line('Stop sending', stop)] : [h('p.sub', null, `Schedule from ${ago(cfg().at)}. Last checked ${ago(cfg().seen)}.`), line('Check for changes now', check), line('Who this device is for', switchKid, kid() ? Q.person(kid()).name : 'The whole family'), line('Change names', () => Settings.names(), 'Only on this device'), line('Open a new file from the phone', Backup.open, 'After the GitHub key was changed'), line('Stop following', stop)]);
   const switchKid = () => ask('Who is this device for?', '', [...Q.kids().map(k => [k.name, async () => { await save({ kid: k.id }); window.home(); }]), ['The whole family (view only)', async () => { await save({ kid: null }); window.home(); }]]);
   return {
     // A plain file another job left in the same repository.
+    // Changes one small file there. The family's own job on GitHub starts when it changes. Nothing about the family is in it.
+    poke: async name => { const go = async () => { const l = await call(cfg().key, `contents/?ref=${branch}`), f = Array.isArray(l) && l.find(x => x.name === name); await call(cfg().key, 'contents/' + name, { body: { message: 'Check the fields', content: to64(bytes(new Date().toISOString() + '\n')), branch, ...(f ? { sha: f.sha } : {}) } }); }; try { await go(); } catch (e) { if (e.code !== 'raced') throw e; await go(); } },
     file: async (name, from) => new TextDecoder().decode(await call(cfg().key, `contents/${name}?ref=${from}`, { raw: true })),
-    sending, following, kid, touched, panel, trouble, join, run, names, bare, test: b => { branch = b; },
+    sending, following, kid, touched, panel, trouble, stale, kidStale, install, join, run, names, bare, test: b => { branch = b; },
     start() {
       const tick = now => { if (!cfg() || document.hidden || !now && Date.now() < notBefore) return; run(); }; tick(true); setInterval(() => tick(false), MINUTE);
       // On the way out, a change that is still waiting goes now.

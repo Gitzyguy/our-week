@@ -19,7 +19,7 @@ const Game = (() => {
     return a < b ? [T.clock(a), T.clock(b)] : [T.clock(a), null];
   }
   function read(text) {
-    text = String(text || '').slice(0, 5000); const marks = [...text.matchAll(LABEL)], f = {}, no = msg => { throw new Error(msg); };
+    text = String(text || '').slice(0, 5000).replace(/\b(?:12(?::00)?\s*)?noon\b/gi, '12:00 PM').replace(/\b(arrival|posted|end)\s+(time|date)\s*:/gi, '$1 $2 '); const marks = [...text.matchAll(LABEL)], f = {}, no = msg => { throw new Error(msg); };
     if (marks.filter(m => /game|event/i.test(m[2])).length > 1) no('That has more than one game or event. Please paste one at a time.');
     marks.forEach((m, i) => { const k = m[2].toLowerCase(); if (!(k in f)) f[k] = tidy(text.slice(m.index + m[0].length, i + 1 < marks.length ? marks[i + 1].index : undefined)); });
     const event = !f.game && !!f.event; if (!f.game && !event || !f.date) no('That does not look like a shared game or practice. It should have lines that start with "Game:" or "Event:", and "Date:".');
@@ -65,9 +65,9 @@ const Game = (() => {
     if (!had) return fresh();
     const say = (d, s, e, p, c) => `${T.sayDay(d)}, ${T.sayDate(d)}, ${s ? T.say(s) + (e ? ' to ' + T.say(e) : '') : 'no time yet'}${p ? '. ' + [p, c].filter(Boolean).join(', ') : ''}`;
     // Our own notes stay. Only the lines that came from an earlier message are replaced.
-    const mine = (had.notes || '').split('\n').filter(l => !/^(Address: |Away game\.$|Home game\.$)/.test(l)).join('\n').trim(), put = { ...had, title, date: g.date, start: g.start || had.start, end: g.start ? end : had.end, place: g.place || had.place, field: g.field || had.field, notes: [info, mine].filter(Boolean).join('\n').slice(0, 2000), status: 'on' }; if (title !== had.title) delete put.side;
+    const mine = (had.notes || '').split('\n').filter(l => !/^(Address: |Away game\.$|Home game\.$)/.test(l)).join('\n').trim(), put = { ...had, title, date: g.date, start: g.start || (g.date === had.date ? had.start : null), end: g.start ? end : g.date === had.date ? had.end : null, place: g.place || had.place, field: g.field || (g.place && g.place !== had.place ? '' : had.field), notes: [info, mine].filter(Boolean).join('\n').slice(0, 2000), status: 'on' }; if (title !== had.title) delete put.side;
     if (Rep.same(put, had)) return sheet('Already on your schedule', [h('p', null, `${Q.title(had)}: ${say(had.date, had.start, had.end, had.place, had.field)}`), h('p', null, 'Nothing has changed.')], [h('button.btn.main', { onclick: closeSheet }, 'OK')]);
-    const update = once(() => guard(async () => { await Store.save('updating ' + Q.title(put), [{ s: 'events', put }, teamStep]); showDay(put.date); closeSheet(); window.showWeek(put.date); undoToast('Game updated. Your driver and notes were kept.'); }));
+    const update = once(() => guard(async () => { await Clash.watch(async () => { await Store.save('updating ' + Q.title(put), [{ s: 'events', put }, teamStep]); closeSheet(); window.showWeek(put.date); undoToast('Game updated. Your driver and notes were kept.'); }); }));
     sheet('Is this the same game?', [g.notes.map(n => h('p.warn', null, n)), h('h3', null, 'On your schedule'), h('p', null, `${Q.title(had)}: ${say(had.date, had.start, had.end, had.place, had.field)}`), h('h3', null, 'In the message'), h('p', null, `${title}: ${say(g.date, g.start, end, g.place, g.field)}`)], [h('div.stack', null, h('button.btn.main', { onclick: update }, 'Yes, update it'), h('button.btn', { onclick: fresh }, 'No, add another game'))]);
   }
   // Text handed over by the phone's own Share menu arrives in the address. It is read once and cleared.

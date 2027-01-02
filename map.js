@@ -17,7 +17,7 @@ const Maps = (() => {
     try { const m = clean(JSON.parse(await Family.file('job/maps.json', 'main'))); if (m) { await Store.set('maps', m); await Store.set('mapsAt', Date.now()); } } catch (e) { if (e.code && e.code !== 'offline') console.warn(e.message); } finally { busy = false; }
   }
   const mine = o => !!data() && Family.sending() && (o.tile === data().sport || o.tile === Feed.practiceOf(data().sport)), isGame = o => o.tile === data().sport;
-  const park = o => { const t = [o.place, o.field, o.notes].join(' ').toLowerCase(); return data().parks.find(p => p.match.some(w => t.includes(w))); };
+  const parkIn = t => data().parks.find(p => p.match.some(w => t.toLowerCase().includes(w))), park = o => parkIn([o.place, o.field].join(' ')) || (o.place ? undefined : parkIn(o.notes || ''));
   // "Field 1C", "#8A" or "Field 4A", where 4A is the north half of field 4. The street address is never searched for a number.
   function spot(o, p) {
     for (const text of [o.field, o.place]) for (const m of (text || '').toUpperCase().matchAll(/(?:^|[^A-Z0-9])(\d{1,2})\s?-?\s?([A-H])?(?![A-Z0-9])/g)) {
@@ -28,7 +28,7 @@ const Maps = (() => {
   }
   // "at" is clear. "vs" is also what shows when nobody chose home or away, so it is only a good guess.
   // Some invites say it outright: "HOME - North or West side".
-  const written = o => { const m = /^\s*(home|away)\b\s*(?:[-–\u2014:]|game\b|team\b|side\b|$)/im.exec([o.title, o.notes].join('\n')); return m ? m[1].toLowerCase() : null; }, at = o => / at /i.test(o.title || '');
+  const written = o => { const m = /^\s*(home|away)\b\s*(?:[-–\u2014:]\s*(?:north|south|east|west)|(?:game|side)\b|[-–\u2014:.!]?\s*$)/im.exec([o.title, o.notes].join('\n')); return m ? m[1].toLowerCase() : null; }, at = o => ((/ (at|vs)\.? /i.exec(o.title || '') || [])[1] || '').toLowerCase() === 'at';
   const sideOf = o => { const w = written(o); return o.side ? [o.side, true] : w ? [w, !(w === 'home' && at(o))] : at(o) ? ['away', true] : / vs\.? /i.test(o.title || '') ? ['home', false] : [null, false]; };
   function parkMap(p, at) {
     const [x, y, w, t] = p.box, svg = s('svg', { viewBox: p.box.join(' '), class: 'pmap', role: 'img', 'aria-label': at ? `Map of ${p.name} with field ${at.id} marked` : `Map of ${p.name}` }, s('rect', { x, y, width: w, height: t, fill: '#dfeccf' }));
@@ -62,5 +62,5 @@ const Maps = (() => {
       h('div.row', null, [[m.source, 'Club\'s field page ↗'], [m.guide, 'Club\'s side guide ↗']].filter(l => l[0]).map(([u, t]) => h('a.btn.sm.out', { href: u, target: '_blank', rel: 'noopener noreferrer' }, t)))], [h('button.btn.main', { onclick: closeSheet }, 'Done')]);
   }
   const button = o => mine(o) ? h('button.btn.out', { onclick: e => { e.stopPropagation(); if (touched) return toast('Save your changes first, then open the map.'); open(o); } }, isGame(o) ? '🗺 Field map and our side' : '🗺 Field map') : null;
-  return { button, clean, look, mine, open, spot, start() { look(); document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); }); } };
+  return { sideOf, button, clean, look, mine, open, spot, start() { look(); document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); }); } };
 })();

@@ -16,9 +16,10 @@ async function guard(fn) { try { return await fn(); } catch (e) { console.error(
 // A second tap while the first is still saving does nothing.
 const once = fn => { let busy = false; return async () => { if (busy) return; busy = true; try { await fn(); } finally { busy = false; } }; };
 const undoToast = msg => toast(msg, 'Undo', doUndo);
-const doUndo = () => guard(async () => { const l = await Store.undo(); redraw(); toast(l ? 'Taken back: ' + l : 'Nothing to take back.'); });
+const doUndo = once(() => guard(async () => { const l = await Store.undo(); redraw(); toast(l ? 'Taken back: ' + l : 'Nothing to take back.'); await new Promise(r => setTimeout(r, 300)); }));
 // Sheets. The phone's back button closes a sheet before it leaves the app.
-let opener = null, backStop = false, touched = false;
+// late: a new schedule arrived while a sheet was open, so the page behind it is drawn again on closing.
+let opener = null, backStop = false, touched = false, late = false;
 // Keeps a sheet in the part of the screen the keyboard leaves free, so Save is always in reach.
 function clearKeyboard() {
   const shade = document.querySelector('.shade'), v = window.visualViewport; if (!shade || !v || v.scale > 1.05) return;
@@ -34,16 +35,18 @@ function sheet(title, kids, foot) {
   const layer = $('layer'); if (!layer.firstChild) opener = document.activeElement;
   const box = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' }, h('div.sheettop', null, h('h2', null, title), h('button.x', { 'aria-label': 'Close', onclick: closeSheet }, '✕')), h('div.sheetbody', null, kids), foot && h('div.sheetfoot', null, foot));
   $('toast').className = ''; touched = false; layer.replaceChildren(h('div.shade', { onclick: tapOutside }, box)); clearKeyboard();
-  box.oninput = () => { touched = true; }; box.querySelector('.sheetbody').addEventListener('click', e => { if (e.target.closest('button')) touched = true; });
+  box.oninput = () => { touched = true; }; box.querySelector('.sheetbody').addEventListener('click', e => { if (e.target.closest('button') && box.isConnected) touched = true; });
   // The keyboard's own Done or Enter key saves.
   box.onkeydown = e => { const go = box.querySelector('.sheetfoot .main'); if (e.key === 'Enter' && !e.isComposing && e.target.matches('input[type=text], input[type=number]') && go) { e.preventDefault(); e.target.blur(); go.click(); } }; $('app').inert = true; box.focus({ preventScroll: true });
   if (!backStop) { history.pushState({ sheet: 1 }, ''); backStop = true; }
   return box;
 }
-function closeSheet() { $('layer').replaceChildren(); $('app').inert = false; if (opener && opener.isConnected) opener.focus({ preventScroll: true }); opener = null; }
-addEventListener('popstate', () => { backStop = false; if ($('layer').firstChild) closeSheet(); });
+function closeSheet() { touched = false; $('layer').replaceChildren(); $('app').inert = false; if (opener && opener.isConnected) opener.focus({ preventScroll: true }); opener = null; if (late) { late = false; redraw(); } }
+addEventListener('popstate', () => { backStop = false; if (!$('layer').firstChild) return; if (touched) { history.pushState({ sheet: 1 }, ''); backStop = true; return toast('Not saved yet. Tap Save, or ✕ to leave without saving.'); } closeSheet(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && $('layer').firstChild) closeSheet(); });
-const ask = (title, text, choices) => sheet(title, [text && h('p', null, text), h('div.stack', null, choices.map(([label, fn, cls]) => h('button.btn' + (cls ? '.' + cls : ''), { onclick: () => { closeSheet(); if (fn) guard(fn); } }, label)))]);
+// Buttons in a sheet that opened under the finger wait a moment, so a double tap cannot press them.
+const settle = (box, sel) => { const l = [...box.querySelectorAll(sel)]; l.forEach(b => b.disabled = true); setTimeout(() => l.forEach(b => b.disabled = false), 400); return box; };
+const ask = (title, text, choices) => settle(sheet(title, [text && h('p', null, text), h('div.stack', null, choices.map(([label, fn, cls]) => h('button.btn' + (cls ? '.' + cls : ''), { onclick: () => { closeSheet(); if (fn) guard(fn); } }, label)))]), '.stack button');
 // A row of buttons to choose from. options: [[value, label]]. With "many", any number can be on.
 function chips(label, options, value, set, many) {
   const row = h('div.chips', { role: 'group', 'aria-label': label }), on = v => many ? value.includes(v) : value === v;
@@ -60,3 +63,6 @@ const badge = o => o.who.includes('family') ? h('span.who.fam', { title: 'Family
 const sayTime = (o, short) => !o.start ? 'All day' : T.say(o.start, short) + (o.end ? ' to ' + T.say(o.end, short) : '');
 const STATUS = [['on', 'On'], ['changed', 'Changed'], ['cancelled', 'Cancelled'], ['rained', 'Rained out']];
 const statusWord = o => ({ changed: 'Changed', cancelled: 'Cancelled', rained: 'Rained out' })[o.status];
+// Which side of a two-sided basketball jersey to wear: the one chosen by hand, or else by home or away. Nothing if neither is known.
+const jerseyOf = o => { if (o.jersey) return o.jersey; if (o.tile !== 'basketball-game') return ''; const [side, sure] = Maps.sideOf(o), home = State.meta.homeJersey === 'color' ? 'color' : 'white'; return !side || !sure ? '' : side === 'home' ? home : home === 'white' ? 'color' : 'white'; };
+const wears = o => ({ white: 'Wear the white side', color: 'Wear the color side' })[jerseyOf(o)] || '';

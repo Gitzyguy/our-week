@@ -4,7 +4,7 @@ const Print = (() => {
   const SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   function page(a, kid) {
     const all = kid ? Q.between(a, T.add(a, 6), kid) : oneEach(Q.between(a, T.add(a, 6))), p = kid && Q.person(kid), kids = p ? [p] : Q.kids(), many = !kid && Q.kids().length > 1;
-    const item = o => { const t = Q.tile(o.tile), word = statusWord(o), leave = Q.leave(o); return h('div.pi.c-' + Q.color(t) + (Q.off(o) ? '.off' : ''), null, o.start && h('b', null, sayTime(o, true)), h('div.pn', null, Q.title(o)), h('div.pw', null, t.icon, ' ', (many || o.who.includes('family')) && [badge(o), ' ', Q.who(o), many && comes(o) ? '. ' + comes(o) : '']), word && h('div.pf', null, word), o.place || o.field ? h('div.ps', null, [o.place, o.field].filter(Boolean).join(', ')) : null, leave && !Q.off(o) && h('div.ps', null, 'Leave ' + T.say(leave.time, true)), o.bring && h('div.ps', null, 'Bring: ' + o.bring)); };
+    const item = o => { const t = Q.tile(o.tile), word = statusWord(o), leave = Q.leave(o); return h('div.pi.c-' + Q.color(t) + (Q.off(o) ? '.off' : ''), null, o.start && h('b', null, sayTime(o, true)), h('div.pn', null, Q.title(o)), h('div.pw', null, t.icon, ' ', (many || o.who.includes('family')) && [badge(o), ' ', Q.who(o), many && comes(o) ? '. ' + comes(o) : '']), word && h('div.pf', null, word), o.place || o.field ? h('div.ps', null, [o.place, o.field].filter(Boolean).join(', ')) : null, leave && !Q.off(o) && h('div.ps', null, 'Leave ' + T.say(leave.time, true)), !Q.off(o) && wears(o) && h('div.ps', null, wears(o)), o.bring && h('div.ps', null, 'Bring: ' + o.bring)); };
     const days = [0, 1, 2, 3, 4, 5, 6].map(n => { const d = T.add(a, n), big = all.filter(o => o.date === d && Q.tile(o.tile).big); return h('div.pd', null, h('h2', null, SHORT[T.wd(d)], h('span', null, ' ' + +d.slice(8))), big.map(item)); });
     // The routine goes under each day in time order. Free time is what is left, so it is not printed.
     const everyone = o => !many || o.who.includes('family') || Q.kids().every(c => o.who.includes(c.id));
@@ -24,8 +24,9 @@ const Print = (() => {
     box.classList.remove('measure'); return ok;
   }
   function build(who, a = shownWeek()) { const pages = who.map(k => page(a, k)); $('print').replaceChildren(...pages); return pages.map(fit).every(Boolean); }
-  function run(who) { closeSheet(); if (!build(who)) toast('This week is too full for one page. Some of it is cut off at the bottom.'); setTimeout(() => window.print(), 60); }
-  addEventListener('beforeprint', () => { if (!$('print').firstChild) build([null]); });
+  let last = [null]; // an iPad draws the page again for the paper, so it must know which page was chosen
+  function run(who) { last = who; closeSheet(); if (!build(who)) toast('This week is too full for one page. Some of it is cut off at the bottom.'); setTimeout(() => window.print(), 60); }
+  addEventListener('beforeprint', () => { if (!$('print').firstChild) build(last); });
   addEventListener('afterprint', () => { $('print').replaceChildren(); });
   return { build, run, choose: () => sheet('Print ' + weekTitle(shownWeek()), [h('p', null, 'Choose Letter paper and landscape if your device asks.'), h('div.stack', null, h('button.btn.main', { onclick: () => run([null]) }, 'Whole family, one page'), Q.kids().map(p => h('button.btn', { onclick: () => run([p.id]) }, `${p.name}, one page`)), Q.kids().length > 1 && h('button.btn', { onclick: () => run(Q.kids().map(p => p.id)) }, 'Each child, one page each'))]) };
 })();

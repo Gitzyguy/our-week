@@ -11,7 +11,7 @@ const Season = (() => {
   const over = (o, n) => o.date < n.date || o.date === n.date && !!o.end && o.end <= n.time;
   function row(o, next) {
     const word = statusWord(o), game = kindOf(o) === 'game', el = h('button.srow' + (game ? '.game' : '') + (Q.off(o) ? '.off' : ''), { 'data-key': o.key, onclick: () => readOnly() ? showOnly(o) : Form.edit(o) },
-      h('span.sdate', null, h('span', null, T.sayDay(o.date).slice(0, 3)), h('b', null, String(+o.date.slice(8)))), h('span.stxt', null, next && h('span.flag.up', null, 'Next'), h('b', null, Q.title(o)), h('span.sub', null, o.start ? sayTime(o) : 'No time yet'), (o.place || o.field) && h('span.sub', null, [o.place, o.field].filter(Boolean).join(', ')), word && h('span.flag', null, word)), h('span.marks', null, badge(o)));
+      h('span.sdate', null, h('span', null, T.sayDay(o.date).slice(0, 3)), h('b', null, String(+o.date.slice(8)))), h('span.stxt', null, next && h('span.flag.up', null, 'Next'), h('b', null, Q.title(o)), h('span.sub', null, o.start ? sayTime(o) : 'No time yet'), (o.place || o.field) && h('span.sub', null, [o.place, o.field].filter(Boolean).join(', ')), !Q.off(o) && wears(o) && h('span.sub', null, wears(o)), word && h('span.flag', null, word)), h('span.marks', null, badge(o)));
     return Drag.watch(el, o, true);
   }
   function view() {

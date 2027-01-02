@@ -4,7 +4,9 @@
 const Rep = (() => {
   const copy = o => JSON.parse(JSON.stringify(o)), same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const hits = (ev, d) => { const r = ev.rule; return d >= r.from && d <= r.until && r.days.includes(T.wd(d)) && !r.skip.includes(d); };
-  const make = (ev, orig, date, extra) => { const { rule, ...base } = ev; return { ...base, date, ...extra, ev, orig, key: ev.id + '@' + orig }; };
+  const make = (ev, orig, date, extra) => { const { rule, ...base } = ev, o = { ...base, date, ...extra, ev, orig, key: ev.id + '@' + orig };
+    // A one-off start can be left without a matching end when the whole series changes. An hour is used, so it can always be shown.
+    if (!o.start) o.start = o.end = null; else if (!o.end || o.end <= o.start) o.end = T.clock(Math.min(1439, T.mins(o.start) + 60)); return o; };
   const order = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.start || '').localeCompare(b.start || '') || (a.end || '').localeCompare(b.end || '') || a.key.localeCompare(b.key);
   function list(events, from, to) {
     const out = [];
@@ -26,13 +28,12 @@ const Rep = (() => {
     if (mine) { for (const k of Object.keys(patch)) delete mine[k]; if (!Object.keys(mine).length) delete r.changed[orig]; }
     if (rule) Object.assign(r, rule);
     else if (date && date !== orig) {
-      const step = mon(date) - mon(orig), was = T.wd(orig), now = T.wd(date), move = d => T.wd(d) === was ? T.add(d, step) : d, start = r.from;
+      const step = mon(date) - mon(orig), was = T.wd(orig), now = T.wd(date), move = d => T.wd(d) === was ? T.add(d, step) : d, keep = new Set(); for (let d = r.from; d <= r.until; d = T.add(d, 1)) if (hits(ev, d)) keep.add(move(d));
       r.days = [...new Set(r.days.map(d => d === was ? now : d))].sort();
       r.skip = r.skip.map(move); r.changed = Object.fromEntries(Object.entries(r.changed).map(([k, v]) => [move(k), v]));
-      if (step < 0 && T.wd(r.from) === was) r.from = move(r.from);
-      if (step > 0 && T.wd(r.until) === was) r.until = move(r.until);
-      // Starting earlier must not bring in other days that were not there before.
-      for (let d = r.from; d < start; d = T.add(d, 1)) if (T.wd(d) !== now && hits(ev, d)) r.skip.push(d);
+      // The first and last ones stay in, and no day is added that was not there before.
+      const all = [...keep].sort(); if (all.length) { if (all[0] < r.from) r.from = all[0]; if (all.at(-1) > r.until) r.until = all.at(-1); }
+      for (let d = r.from; d <= r.until; d = T.add(d, 1)) if (hits(ev, d) && !keep.has(d)) r.skip.push(d);
     }
     return ev;
   }

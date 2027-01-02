@@ -10,7 +10,7 @@ const MIGRATE = {
 };
 const SCREENS = ['screen', 'show', 'video-games', 'tablet']; // all of these share one limit
 const KINDS = ['people', 'categories', 'tiles', 'events'];
-const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine', 'moved', 'share', 'ticks', 'news', 'fields', 'maps', 'mapsAt', 'sizes']; // settings that belong to one device, never in a backup
+const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine', 'moved', 'share', 'ticks', 'news', 'fields', 'maps', 'mapsAt', 'sizes', 'ended', 'backupAsk']; // settings that belong to one device, never in a backup
 const State = { people: [], categories: [], tiles: [], events: [], meta: {} };
 const newId = () => { const a = crypto.getRandomValues(new Uint32Array(3)); return 'e' + [...a].map(n => n.toString(36)).join(''); };
 const Store = (() => {
@@ -65,7 +65,7 @@ const Store = (() => {
     // What the sending phone sent. The one kept copy is left alone, so it still holds what was here before.
     async follow(file) { await write(o => { fill(o, file.data); o('meta').put({ k: 'loaded', v: file.made }); }); undo.length = 0; await load(); tell(); },
     async previous() { return read('copies', 'before-restore'); },
-    async goBack() { const c = await read('copies', 'before-restore'); if (!c) return; const now = pack(); await write(o => { o('copies').put({ id: 'before-restore', v: DATA_V, made: Date.now(), data: now }); fill(o, c.data); o('meta').delete('loaded'); }); undo.length = 0; await load(); tell(); Family.touched(); },
+    async goBack() { const c = await read('copies', 'before-restore'); if (!c) return; const now = pack(), old = upgrade(c.data, c.v); await write(o => { o('copies').put({ id: 'before-restore', v: DATA_V, made: Date.now(), data: now }); fill(o, old); o('meta').delete('loaded'); }); undo.length = 0; await load(); tell(); Family.touched(); },
   };
 })();
 // Reads a backup or setup file. The file is not trusted: every field is checked and anything unknown is dropped.
@@ -75,8 +75,8 @@ const Files = (() => {
   const STATUS = ['on', 'changed', 'cancelled', 'rained'];
   const FIELD = {
     tile: v => ID.test(v) ? v : 'note', title: str, who: ids, start: time, end: time, place: str, field: v => str(v, 60), notes: v => str(v, 2000), bring: v => str(v, 500),
-    drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, along: v => v === true, screens: v => v === true, date: v => T.isDate(v) ? v : undefined };
-  const feed = q => ({ id: str(q.id, 120), team: str(q.team), kind: pick(q.kind, ['game', 'practice', 'event'], 'event'), date: T.isDate(q.date) ? q.date : null, start: time(q.start), end: time(q.end), early: int(q.early, 240), place: str(q.place), field: str(q.field, 60), title: str(q.title), notes: str(q.notes, 2000), off: q.off === true });
+    drive: v => int(v, 600), early: v => int(v, 240), driver: v => typeof v === 'string' && ID.test(v) ? v : '', status: v => pick(v, STATUS, 'on'), school: v => v === true, along: v => v === true, screens: v => v === true, jersey: v => pick(v, ['white', 'color'], ''), date: v => T.isDate(v) ? v : undefined };
+  const feed = q => ({ id: str(q.id, 120), team: str(q.team), kind: pick(q.kind, ['game', 'practice', 'event'], 'event'), date: T.isDate(q.date) ? q.date : null, start: time(q.start), end: time(q.end), early: int(q.early, 240), place: str(q.place), field: str(q.field, 60), title: str(q.title), notes: str(q.notes, 2000), off: q.off === true, ...(q.mine === true ? { mine: true } : {}), ...(typeof q.hid === 'string' && ID.test(q.hid) && T.isDate(q.hidOn) ? { hid: q.hid, hidOn: q.hidOn } : {}) });
   const fields = (r, all) => { const o = {}; for (const [k, f] of Object.entries(FIELD)) if (k !== 'date' && (all || Object.hasOwn(r, k))) o[k] = f(r[k]); if (Object.hasOwn(r, 'date') && FIELD.date(r.date)) o.date = r.date; if (r.side === 'home' || r.side === 'away') o.side = r.side; return o; };
   const good = { // each gives a clean record, or null if it makes no sense
     people: r => ({ id: r.id, name: str(r.name, 40) || 'No name', role: pick(r.role, ['child', 'adult'], 'child'), mark: str(r.mark, 3), wake: time(r.wake), out: time(r.out), extra: int(r.extra, 240) }),
@@ -87,7 +87,7 @@ const Files = (() => {
       const e = { id: r.id, ...fields(r, true), zone: ZONE }; if (r.from_template && ID.test(r.from_template)) e.from_template = r.from_template; if (r.feed && typeof r.feed === 'object' && str(r.feed.id) && !r.rule) e.feed = feed(r.feed);
       if (!e.start || !e.end || e.end <= e.start) e.start = e.end = null;
       if (!r.rule) return e.date ? e : null;
-      const q = r.rule; delete e.date; if (typeof q !== 'object' || !T.isDate(q.from) || !T.isDate(q.until) || !days(q.days).length || T.diff(q.from, q.until) > 1100) return null;
+      const q = r.rule; delete e.date; if (typeof q !== 'object' || !T.isDate(q.from) || !T.isDate(q.until) || !days(q.days).length || T.diff(q.from, q.until) > 7400) return null;
       e.rule = { days: days(q.days), from: q.from, until: q.until, skip: arr(q.skip).filter(T.isDate), changed: {} };
       for (const [d, c] of Object.entries(q.changed && typeof q.changed === 'object' ? q.changed : {})) if (T.isDate(d) && c && typeof c === 'object') e.rule.changed[d] = fields(c);
       return e; } };
@@ -97,7 +97,7 @@ const Files = (() => {
   const teams = v => arr(v).slice(0, 60).filter(t => t && str(t.key) && ID.test(t.tile) && ids(t.who).length).map(t => ({ key: str(t.key), name: str(t.name), who: ids(t.who), tile: t.tile }));
   const links = v => arr(v).slice(0, 40).filter(l => l && ID.test(l.id) && str(l.name) && /^https:\/\//i.test(str(l.url, 500))).map(l => ({ id: l.id, name: str(l.name, 40), url: str(l.url, 500), sport: ID.test(l.sport) ? l.sport : '', place: str(l.place, 80) }));
   const steps = v => arr(v).slice(0, 60).filter(s => s && ID.test(s.id)).map(s => ({ id: s.id, title: str(s.title, 80) || 'Step', icon: str(s.icon, 12) || '⭐', when: pick(s.when, ['morning', 'night'], 'morning'), school: s.school === true, on: s.on !== false }));
-  const school = q => { q = q && typeof q === 'object' ? q : {}; const s = STARTER.school; return { start: time(q.start) || s.start, end: time(q.end) || s.end, home: time(q.home) || s.home, last: T.isDate(q.last) ? q.last : null }; };
+  const school = q => { q = q && typeof q === 'object' ? q : {}; const s = STARTER.school; return { start: time(q.start) || s.start, end: time(q.end) || s.end, home: time(q.home) || s.home, last: T.isDate(q.last) ? q.last : null, next: T.isDate(q.next) ? q.next : null }; };
   return {
     read(text) {
       let f; try { f = JSON.parse(text); } catch { throw new Error('That is not an Our Week file.'); }
@@ -110,7 +110,7 @@ const Files = (() => {
       if (!src || !KINDS.every(k => Array.isArray(src[k]))) throw new Error('That backup is damaged, so nothing was changed.');
       for (const k of KINDS) { const seen = new Set(); data[k] = []; for (const r of src[k]) { const c = r && typeof r === 'object' && ID.test(r.id) && !seen.has(r.id) ? good[k](r) : null; if (c) { seen.add(c.id); data[k].push(c); } else bad++; } }
       if (!data.people.length || !data.tiles.length || !data.categories.length) throw new Error('That backup is damaged, so nothing was changed.');
-      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), ...(Array.isArray(m.steps) ? { steps: steps(m.steps) } : {}), ...(teams(m.teams).length ? { teams: teams(m.teams) } : {}), ...(links(m.links).length ? { links: links(m.links) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
+      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), ...(Array.isArray(m.steps) ? { steps: steps(m.steps) } : {}), ...(teams(m.teams).length ? { teams: teams(m.teams) } : {}), ...(links(m.links).length ? { links: links(m.links) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}), ...(m.homeJersey === 'color' ? { homeJersey: 'color' } : {}) };
       return { kind: 'backup', made: isNaN(Date.parse(f.made)) ? new Date().toISOString() : f.made, data, bad };
     },
   };
@@ -120,14 +120,20 @@ const Q = {
   tile: id => State.tiles.find(t => t.id === id) || { id, name: 'Activity', icon: '📌', last: {}, kind: 'plain', cat: 'other' },
   person: id => State.people.find(p => p.id === id), kids: () => State.people.filter(p => p.role === 'child'), adults: () => State.people.filter(p => p.role === 'adult'),
   color: t => t.color || (State.categories.find(c => c.id === t.cat) || {}).color || 'grey',
-  title: o => o.title || Q.tile(o.tile).name, off: o => o.status === 'cancelled' || o.status === 'rained',
+  title: o => o.title || (o.tile === 'note' && (o.notes || '').trim().split('\n')[0].slice(0, 80)) || Q.tile(o.tile).name, off: o => o.status === 'cancelled' || o.status === 'rained',
   who: o => o.who.includes('family') ? 'Family' : o.who.map(id => (Q.person(id) || {}).name).filter(Boolean).join(' and '),
   cats: () => [...State.categories].sort((a, b) => a.order - b.order), tilesIn: cat => State.tiles.filter(t => t.cat === cat).sort((a, b) => a.order - b.order),
-  // Everything on these days. School-day routine is left out on a day marked "No school".
+  // No classes at all: after the last day of school, and before the next first day.
+  out(d) { const s = State.meta.school || {}; return !!s.last && d > s.last && !(s.next && s.next > s.last && d >= s.next); },
+  // The children with a "No school" entry that day, out of a list of activities.
+  home: (all, d) => { const shut = all.filter(o => o.date === d && Q.tile(o.tile).kind === 'closed' && !Q.off(o)); return Q.kids().map(k => k.id).filter(k => shut.some(o => o.who.includes(k) || o.who.includes('family'))); },
+  // Something for school days only is off when everyone it is for has no school.
+  meets: (o, home) => { if (!o.school) return true; const who = o.who.includes('family') ? Q.kids().map(k => k.id) : o.who; return !Q.out(o.date) && !(who.length && who.every(k => home.includes(k))); },
+  // Everything on these days. School-day routine is left out for a child with no school.
   between(from, to, kid) {
-    const all = Rep.list(State.events, from, to), closed = new Set(all.filter(o => Q.tile(o.tile).kind === 'closed' && !Q.off(o)).map(o => o.date));
-    const live = all.filter(o => !(o.school && closed.has(o.date)));
-    if (State.meta.auto) { for (let d = from; d <= to; d = T.add(d, 1)) live.push(...Plan.day(d, live.filter(o => o.date === d && !o.auto), closed.has(d)).items); live.sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || '') || (a.end || '').localeCompare(b.end || '') || a.key.localeCompare(b.key)); }
+    const all = Rep.list(State.events, from, to), at = {}, home = d => at[d] ||= Q.home(all, d);
+    const live = all.filter(o => Q.meets(o, home(o.date)));
+    if (State.meta.auto) { for (let d = from; d <= to; d = T.add(d, 1)) live.push(...Plan.day(d, live.filter(o => o.date === d && !o.auto), home(d)).items); live.sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || '') || (a.end || '').localeCompare(b.end || '') || a.key.localeCompare(b.key)); }
     return live.filter(o => (!kid || o.who.includes(kid) || o.who.includes('family')));
   },
   leave(o) { const n = (o.drive || 0) + (o.early || 0); return o.start && n ? T.shift(o.date, o.start, -n, o.zone) : null; },
