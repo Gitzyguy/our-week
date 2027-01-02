@@ -29,20 +29,22 @@ function weekView() {
     return h('section.day' + (d === today ? '.today' : ''), { 'data-date': d }, h('div.dayhead', null, h('h2', null, T.sayDay(d), h('span', null, ' ' + T.sayDate(d)), d === today && h('em', null, 'Today')), big && !readOnly() && h('button.plus', { 'aria-label': 'Add on ' + T.sayDay(d), onclick: () => Form.pickTile(d) }, '+'), !big && undoBtn()), Plan.notes(d).map(n => h('p.warn', null, n)), rows(seen), !seen.length && h('p.none', null, hidden ? 'Only the usual routine' : 'Nothing planned'));
   };
   const cell = d => { const main = all.filter(o => o.date === d && Q.tile(o.tile).big && !Q.off(o)); return h('button' + (d === today ? '.now' : ''), { 'data-day': d, 'aria-pressed': String(d === pick), 'aria-label': `${T.sayDay(d)} ${T.sayDate(d)}${d === today ? ', today' : ''}${main.length ? ', ' + main.map(Q.title).join(', ') : ''}`, onclick: () => { showDay(d); redraw(); scrollTo(0, 0); } }, T.sayDay(d).slice(0, 3), h('b', null, String(+d.slice(8))), h('span.dots', null, main.slice(0, 4).map(o => h('i.c-' + Q.color(Q.tile(o.tile)))))); };
-  const week = h('div.week', null, (big ? days : [pick]).map(col)); if (!big) swipe(week, n => { showDay(T.add(pick, n)); redraw(); scrollTo(0, 0); });
+  const week = h('div.week', null, (big ? days : [pick]).map(col)); const turn = (n, sel) => { showDay(T.add(pick, n)); redraw(); scrollTo(0, 0); const el = document.querySelector(sel); if (el) el.classList.add(n > 0 ? 'inright' : 'inleft'); };
+  // On a phone, the day below goes day by day and the numbered days go week by week. A wide screen shows the whole week, so it goes week by week.
+  const strip = !big && h('div.strip', { role: 'group', 'aria-label': 'Day' }, days.map(cell)); big ? swipe(week, n => turn(7 * n, '.week')) : (swipe(week, n => turn(n, '.week')), swipe(strip, n => turn(7 * n, '.strip')));
   return [
     Kid.full() && Kid.back(), h('header.bar', null, h('button.round', { 'aria-label': 'Week before', onclick: () => go(-7) }, '‹'), h('div.mid', null, h('h1', null, weekTitle(a)), a !== T.monday(today) && h('button.link', { onclick: () => { weekStart = dayPick = null; redraw(); } }, 'Go to this week')), h('button.round', { 'aria-label': 'Week after', onclick: () => go(7) }, '›'), h('button.round', { 'aria-label': 'More for this week', onclick: weekMenu }, '⋯')),
-    h('div.tools', null, chips('Show', [[null, 'Everyone'], ...Q.kids().map(p => [p.id, p.name])], kidFilter, v => { kidFilter = v; redraw(); }), big && undoBtn()),
+    h('div.tools', null, chips('Show', [[null, 'Everyone'], ...Q.kids().map(p => [p.id, p.name])], kidFilter, v => { kidFilter = v; redraw(); }), Kid.full() && h('button.btn.sm.season', { onclick: () => window.openSeason() }, '🏆 Season'), big && undoBtn()),
     Family.trouble(), a === T.monday(today) && (big || pick === today) && Fields.banner(), !readOnly() && !State.meta.auto && State.events.length > 0 && h('div.hello', null, h('h2', null, 'Let the app arrange the routine'), h('p', null, 'Meals, homework, one-on-one time, play, baths and reading can move by themselves whenever a practice is added or changed.'), h('div.row', null, h('button.btn.main', { onclick: Plan.turnOn }, 'Arrange it for me'))),
     !readOnly() && !State.events.length && h('div.hello', null, h('h2', null, 'Start here'), h('p', null, 'Add practices and appointments. The rest of the day arranges itself around them. If you were sent a file, open it instead.'), h('div.row', null, h('button.btn.main', { onclick: () => Form.pickTile(null) }, 'Add a practice'), h('button.btn', { onclick: Backup.open }, 'Open a file'))),
-    !big && h('div.strip', { role: 'group', 'aria-label': 'Day' }, days.map(cell)), week,
-    !readOnly() && !State.meta.moved && State.events.length > 0 && h('p.foot', null, 'Tap an item to open it. Hold it for options like Delete, or hold and drag it to move it.'),
+    strip, week,
+    !readOnly() && !State.meta.moved && State.events.length > 0 && h('p.foot', null, 'Tap an item to open it. Hold it for options like Delete, or hold and drag it to move it. Swipe the numbered days to change weeks.'),
     State.meta.loaded && h('p.foot', null, 'Schedule from ' + sayMade(State.meta.loaded))];
 }
 // A sideways swipe goes to the next or previous day. The screen edge is left to the phone's own back swipe.
 function swipe(el, go) {
   let s = null; el.addEventListener('touchstart', e => { const t = e.touches[0]; s = e.touches.length === 1 && t.clientX > 24 && t.clientX < innerWidth - 24 ? [t.clientX, t.clientY] : null; }, { passive: true });
-  el.addEventListener('touchend', e => { if (!s || Drag.busy()) return; const t = e.changedTouches[0], x = t.clientX - s[0], y = t.clientY - s[1]; s = null; if (Math.abs(x) > 60 && Math.abs(y) < 45) go(x < 0 ? 1 : -1); }, { passive: true });
+  el.addEventListener('touchend', e => { if (!s || Drag.busy()) return; const t = e.changedTouches[0], x = t.clientX - s[0], y = t.clientY - s[1]; s = null; if (Math.abs(x) > 50 && Math.abs(y) < 45) go(x < 0 ? 1 : -1); }, { passive: true });
   el.addEventListener('touchcancel', () => { s = null; });
 }
 const sayMade = iso => { const l = T.local(Date.parse(iso)); return `${T.sayDate(l.date, true)}, ${T.say(l.time)}`; };
