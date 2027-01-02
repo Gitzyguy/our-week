@@ -63,6 +63,8 @@ const badge = o => o.who.includes('family') ? h('span.who.fam', { title: 'Family
 const sayTime = (o, short) => !o.start ? 'All day' : T.say(o.start, short) + (o.end ? ' to ' + T.say(o.end, short) : '');
 const STATUS = [['on', 'On'], ['changed', 'Changed'], ['cancelled', 'Cancelled'], ['rained', 'Rained out']];
 const statusWord = o => ({ changed: 'Changed', cancelled: 'Cancelled', rained: 'Rained out' })[o.status];
+// One row of a menu: a picture, a bold name, and a few words under it.
+const menuLine = (icon, color, t, fn, sub) => h('button.line.grow.menu', { onclick: fn }, h('span.dot.c-' + color, { 'aria-hidden': 'true' }, icon), h('span.grow2', null, h('b', null, t), sub && h('span.sub', null, sub)), h('span.go', { 'aria-hidden': 'true' }, '›'));
 // Which side of a two-sided basketball jersey to wear: the one chosen by hand, or else by home or away. Nothing if neither is known.
 const jerseyOf = o => { if (o.jersey) return o.jersey; if (o.tile !== 'basketball-game') return ''; const [side, sure] = Maps.sideOf(o), home = State.meta.homeJersey === 'color' ? 'color' : 'white'; return !side || !sure ? '' : side === 'home' ? home : home === 'white' ? 'color' : 'white'; };
 const wears = o => ({ white: 'Wear the white side', color: 'Wear the color side' })[jerseyOf(o)] || '';

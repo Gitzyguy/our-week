@@ -135,7 +135,7 @@ const Family = (() => {
   const ago = ms => ms ? sayMade(new Date(ms).toISOString()) : 'not yet';
   const check = once(async () => { toast('Checking...'); notBefore = 0; const bad = await run(sending() ? 'check' : undefined); redraw(); toast(bad || (sending() ? 'The newest schedule is online.' : 'This device is up to date.')); });
   const stop = () => ask(sending() ? 'Stop sending?' : 'Stop following?', sending() ? 'The iPads keep the last schedule they got, and no longer update. To close access fully, also delete the key on GitHub.' : 'The schedule stays here, and can be changed by hand on this device.', [['Stop', async () => { await Store.set('share', null); await Store.set('news', null); window.home(); }, 'danger'], ['Cancel', null, 'quiet']]);
-  const line = (t, fn, sub) => h('button.line.grow', { onclick: fn }, h('span', null, t, sub && h('span.sub', null, sub)));
+  const line = (t, fn, sub) => menuLine(/^Stop/.test(t) ? '✋' : /^Check/.test(t) ? '🔄' : /^Use a new|^Open/.test(t) ? '🔑' : /names/.test(t) ? '✏️' : /^Who/.test(t) ? '👤' : '📲', 'blue', t, fn, sub);
   const trouble = () => cfg() && cfg().error ? h('p.warn', null, (sending() ? 'The iPads are not getting changes. ' : 'This device is not getting changes. ') + cfg().error) : stale() ? h('p.warn', null, `This schedule may be old. It was last checked ${ago(cfg().seen)}.`) : null;
   // A device that follows and has not reached the schedule for a day, or whose key has stopped working.
   const stale = () => following() && (Date.now() - (cfg().seen || cfg().at || 0) > 864e5 || !!cfg().error && ['key', 'missing', 'lock', 'readonly'].includes(cfg().code));
