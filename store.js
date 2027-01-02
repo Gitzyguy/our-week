@@ -1,5 +1,5 @@
 'use strict';
-// Everything stays in this device's own storage (IndexedDB). Nothing is sent anywhere.
+// Everything is kept in this device's own storage (IndexedDB). Only family.js can send it, and only once a parent turned that on.
 const DATA_V = 3;
 // MIGRATE[n] takes a whole data set from version n to n + 1. Used for this device and for older backup files.
 const MIGRATE = {
@@ -10,7 +10,7 @@ const MIGRATE = {
 };
 const SCREENS = ['screen', 'show', 'video-games', 'tablet']; // all of these share one limit
 const KINDS = ['people', 'categories', 'tiles', 'events'];
-const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine', 'moved']; // settings that belong to one device, never in a backup
+const DEVICE_ONLY = ['version', 'lastBackup', 'loaded', 'routine', 'moved', 'share', 'ticks', 'news']; // settings that belong to one device, never in a backup
 const State = { people: [], categories: [], tiles: [], events: [], meta: {} };
 const newId = () => { const a = crypto.getRandomValues(new Uint32Array(3)); return 'e' + [...a].map(n => n.toString(36)).join(''); };
 const Store = (() => {
@@ -41,7 +41,7 @@ const Store = (() => {
       const id = c.put ? c.put.id : c.del, i = State[c.s].findIndex(r => r.id === id);
       if (c.put) i < 0 ? State[c.s].push(c.put) : State[c.s][i] = c.put; else if (i >= 0) State[c.s].splice(i, 1);
     }
-    tell();
+    tell(); if (steps.some(c => c.s !== 'meta' || !DEVICE_ONLY.includes(c.put ? c.put.k : c.del))) Family.touched();
   };
   const back = c => { const id = c.put ? c.put.id ?? c.put.k : c.del; if (c.s === 'meta') return id in State.meta ? { s: 'meta', put: { k: id, v: State.meta[id] } } : { s: 'meta', del: id }; const was = State[c.s].find(r => r.id === id); return was ? { s: c.s, put: was } : { s: c.s, del: id }; };
   return {
@@ -53,16 +53,19 @@ const Store = (() => {
       if (chan) chan.onmessage = async () => { await load(); undo.length = 0; if (window.redraw && !document.querySelector('.sheet')) redraw(); };
     },
     // steps: [{ s: 'events', put: record } or { s: 'events', del: id }]. "label" is what the undo button takes back.
-    async save(label, steps) { const before = steps.map(back).reverse(); await apply(steps); if (label) { undo.push({ label, before }); if (undo.length > 20) undo.shift(); } },
+    async save(label, steps) { if (Family.following()) throw new Error('This device only shows the schedule. Change it on the phone that sends.'); const before = steps.map(back).reverse(); await apply(steps); if (label) { undo.push({ label, before }); if (undo.length > 20) undo.shift(); } },
     canUndo: () => undo.length ? undo[undo.length - 1].label : null,
     async undo() { const u = undo.pop(); if (!u) return null; try { await apply(u.before); } catch (e) { undo.push(u); throw e; } return u.label; },
+    names: steps => apply(steps.filter(c => c.s === 'people' && c.put)),
     set: (k, v) => apply([{ s: 'meta', put: { k, v } }]),
     backup: () => ({ app: 'our-week', kind: 'backup', version: DATA_V, made: new Date().toISOString(), data: pack() }),
     upgrade,
     // Replaces everything, after keeping one copy of what was here.
-    async restore(file) { const old = pack(); await write(o => { o('copies').put({ id: 'before-restore', v: DATA_V, made: Date.now(), data: old }); fill(o, file.data); o('meta').put({ k: 'loaded', v: file.made }); }); undo.length = 0; await load(); tell(); },
+    async restore(file) { const old = pack(); await write(o => { o('copies').put({ id: 'before-restore', v: DATA_V, made: Date.now(), data: old }); fill(o, file.data); o('meta').put({ k: 'loaded', v: file.made }); }); undo.length = 0; await load(); tell(); Family.touched(); },
+    // What the sending phone sent. The one kept copy is left alone, so it still holds what was here before.
+    async follow(file) { await write(o => { fill(o, file.data); o('meta').put({ k: 'loaded', v: file.made }); }); undo.length = 0; await load(); tell(); },
     async previous() { return read('copies', 'before-restore'); },
-    async goBack() { const c = await read('copies', 'before-restore'); if (!c) return; const now = pack(); await write(o => { o('copies').put({ id: 'before-restore', v: DATA_V, made: Date.now(), data: now }); fill(o, c.data); o('meta').delete('loaded'); }); undo.length = 0; await load(); tell(); },
+    async goBack() { const c = await read('copies', 'before-restore'); if (!c) return; const now = pack(); await write(o => { o('copies').put({ id: 'before-restore', v: DATA_V, made: Date.now(), data: now }); fill(o, c.data); o('meta').delete('loaded'); }); undo.length = 0; await load(); tell(); Family.touched(); },
   };
 })();
 // Reads a backup or setup file. The file is not trusted: every field is checked and anything unknown is dropped.
@@ -90,11 +93,13 @@ const Files = (() => {
   const needs = v => arr(v).filter(n => n && ID.test(n.id)).map(n => ({ id: n.id, tile: FIELD.tile(n.tile), title: str(n.title, 80) || 'Activity', min: int(n.min, 600) || 15, short: Math.min(int(n.short, 600) || int(n.min, 600) || 15, int(n.min, 600) || 15), days: days(n.days), brk: n.brk === true, per: pick(n.per, ['each', 'together', 'solo'], 'each'), on: n.on !== false, at: time(n.at) }));
   const pins = v => arr(v).filter(p => p && ID.test(p.n) && ID.test(p.k) && (T.isDate(p.d) || Number.isInteger(p.w) && p.w >= 0 && p.w < 7)).map(p => ({ n: p.n, k: p.k, ...(T.isDate(p.d) ? { d: p.d } : { w: p.w }), s: time(p.s) }));
   const picks = v => arr(v).filter(p => p && ID.test(p.k) && T.isDate(p.d) && SCREENS.includes(p.t)).map(p => ({ k: p.k, d: p.d, t: p.t }));
+  const steps = v => arr(v).slice(0, 60).filter(s => s && ID.test(s.id)).map(s => ({ id: s.id, title: str(s.title, 80) || 'Step', icon: str(s.icon, 12) || '⭐', when: pick(s.when, ['morning', 'night'], 'morning'), school: s.school === true, on: s.on !== false }));
   const school = q => { q = q && typeof q === 'object' ? q : {}; const s = STARTER.school; return { start: time(q.start) || s.start, end: time(q.end) || s.end, home: time(q.home) || s.home, last: T.isDate(q.last) ? q.last : null }; };
   return {
     read(text) {
       let f; try { f = JSON.parse(text); } catch { throw new Error('That is not an Our Week file.'); }
-      if (!f || f.app !== 'our-week' || !['backup', 'setup'].includes(f.kind)) throw new Error('That is not an Our Week file.');
+      if (!f || f.app !== 'our-week' || !['backup', 'setup', 'join'].includes(f.kind)) throw new Error('That is not an Our Week file.');
+      if (f.kind === 'join') { const b64 = t => typeof t === 'string' && t.length < 20000 && /^[A-Za-z0-9+/]+=*$/.test(t); if (f.version !== 1 || !b64(f.salt) || !b64(f.box)) throw new Error('That file is damaged, or from a newer version of the app.'); return { kind: 'join', salt: f.salt, box: f.box }; }
       if (!Number.isInteger(f.version) || f.version > DATA_V) throw new Error('That file is from a newer version of the app. Update this device first, then try again.');
       if (f.kind === 'setup' && f.version < 2) throw new Error('That is an older setup file. Please use the newest one.');
       if (f.kind === 'setup') return { kind: 'setup', people: arr(f.people).filter(p => p && ID.test(p.id)).map(p => ({ id: p.id, wake: time(p.wake), out: time(p.out), extra: int(p.extra, 240) })), needs: needs(f.needs), school: school(f.school), events: arr(f.events).map(r => r && typeof r === 'object' ? good.events({ ...r, id: newId() }) : null).filter(Boolean), noSchool: arr(f.noSchool).filter(d => d && T.isDate(d.date)).map(d => ({ date: d.date, title: str(d.title, 80) })), footer: str(f.footer, 300) };
@@ -102,7 +107,7 @@ const Files = (() => {
       if (!src || !KINDS.every(k => Array.isArray(src[k]))) throw new Error('That backup is damaged, so nothing was changed.');
       for (const k of KINDS) { const seen = new Set(); data[k] = []; for (const r of src[k]) { const c = r && typeof r === 'object' && ID.test(r.id) && !seen.has(r.id) ? good[k](r) : null; if (c) { seen.add(c.id); data[k].push(c); } else bad++; } }
       if (!data.people.length || !data.tiles.length || !data.categories.length) throw new Error('That backup is damaged, so nothing was changed.');
-      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
+      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), ...(Array.isArray(m.steps) ? { steps: steps(m.steps) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
       return { kind: 'backup', made: isNaN(Date.parse(f.made)) ? new Date().toISOString() : f.made, data, bad };
     },
   };

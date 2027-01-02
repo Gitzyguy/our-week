@@ -11,6 +11,7 @@ const Drag = (() => {
     const i = pts.findIndex(p => p[0] > y), [y0, t0] = pts[i - 1], [y1, t1] = pts[i]; return t0 + (t1 - t0) * (y - y0) / (y1 - y0);
   }
   function watch(el, o) {
+    if (Family.following()) return el;
     el.onpointerdown = e => {
       if (e.button || !e.isPrimary || d) return; drop(); const touch = e.pointerType !== 'mouse';
       wait = { el, o, x: e.clientX, y: e.clientY, touch, timer: touch ? setTimeout(lift, HOLD) : 0 };
