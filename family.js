@@ -41,7 +41,7 @@ const Family = (() => {
     words(d, s => names.reduce((t, [re, to]) => t.replace(re, to), s));
     d.people.forEach(p => { const n = count[p.role]++; p.name = p.role === 'child' ? 'Child ' + 'ABCDEFGH'[n % 8] : 'Adult ' + (n + 1); p.mark = p.name.slice(-1); });
     d.events.forEach(e => { e.place = e.field = e.notes = ''; if (e.rule) Object.values(e.rule.changed).forEach(c => { delete c.place; delete c.field; delete c.notes; }); });
-    d.tiles.forEach(t => { if (t.last) { t.last = { ...t.last }; delete t.last.place; } }); delete d.meta.footer; return d;
+    d.tiles.forEach(t => { if (t.last) { t.last = { ...t.last }; delete t.last.place; } }); delete d.meta.footer; delete d.meta.teams; return d;
   }
   const named = (data, names) => { data.people.forEach(p => { const n = names.find(x => x.id === p.id); if (n) { p.name = n.name; p.mark = n.mark; } }); return words(data, s => s.replace(/\{\{([\w-]+)\}\}/g, (_, id) => (data.people.find(p => p.id === id) || { name: '' }).name)); };
   const names = () => State.people.map(({ id, name, mark }) => ({ id, name, mark }));

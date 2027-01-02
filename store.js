@@ -93,6 +93,7 @@ const Files = (() => {
   const needs = v => arr(v).filter(n => n && ID.test(n.id)).map(n => ({ id: n.id, tile: FIELD.tile(n.tile), title: str(n.title, 80) || 'Activity', min: int(n.min, 600) || 15, short: Math.min(int(n.short, 600) || int(n.min, 600) || 15, int(n.min, 600) || 15), days: days(n.days), brk: n.brk === true, per: pick(n.per, ['each', 'together', 'solo'], 'each'), on: n.on !== false, at: time(n.at) }));
   const pins = v => arr(v).filter(p => p && ID.test(p.n) && ID.test(p.k) && (T.isDate(p.d) || Number.isInteger(p.w) && p.w >= 0 && p.w < 7)).map(p => ({ n: p.n, k: p.k, ...(T.isDate(p.d) ? { d: p.d } : { w: p.w }), s: time(p.s) }));
   const picks = v => arr(v).filter(p => p && ID.test(p.k) && T.isDate(p.d) && SCREENS.includes(p.t)).map(p => ({ k: p.k, d: p.d, t: p.t }));
+  const teams = v => arr(v).slice(0, 60).filter(t => t && str(t.key) && ID.test(t.tile) && ids(t.who).length).map(t => ({ key: str(t.key), name: str(t.name), who: ids(t.who), tile: t.tile }));
   const steps = v => arr(v).slice(0, 60).filter(s => s && ID.test(s.id)).map(s => ({ id: s.id, title: str(s.title, 80) || 'Step', icon: str(s.icon, 12) || '⭐', when: pick(s.when, ['morning', 'night'], 'morning'), school: s.school === true, on: s.on !== false }));
   const school = q => { q = q && typeof q === 'object' ? q : {}; const s = STARTER.school; return { start: time(q.start) || s.start, end: time(q.end) || s.end, home: time(q.home) || s.home, last: T.isDate(q.last) ? q.last : null }; };
   return {
@@ -107,7 +108,7 @@ const Files = (() => {
       if (!src || !KINDS.every(k => Array.isArray(src[k]))) throw new Error('That backup is damaged, so nothing was changed.');
       for (const k of KINDS) { const seen = new Set(); data[k] = []; for (const r of src[k]) { const c = r && typeof r === 'object' && ID.test(r.id) && !seen.has(r.id) ? good[k](r) : null; if (c) { seen.add(c.id); data[k].push(c); } else bad++; } }
       if (!data.people.length || !data.tiles.length || !data.categories.length) throw new Error('That backup is damaged, so nothing was changed.');
-      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), ...(Array.isArray(m.steps) ? { steps: steps(m.steps) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
+      const m = src.meta || {}; data.meta = { needs: needs(m.needs), school: school(m.school), pins: pins(m.pins), ...(picks(m.picks).length ? { picks: picks(m.picks) } : {}), ...(Array.isArray(m.steps) ? { steps: steps(m.steps) } : {}), ...(teams(m.teams).length ? { teams: teams(m.teams) } : {}), auto: m.auto === true, ...(str(m.footer) ? { footer: str(m.footer, 300) } : {}), ...(T.isDate(m.until) ? { until: m.until } : {}) };
       return { kind: 'backup', made: isNaN(Date.parse(f.made)) ? new Date().toISOString() : f.made, data, bad };
     },
   };
